@@ -1,0 +1,108 @@
+/* Verbindung zu Firebase: Anmeldung, Daten und Bilder. Die App selbst steht in index.html. */
+window.KZ = (() => {
+  const FB = 'https://www.gstatic.com/firebasejs/13.5.1/', BASE = ['haushalte', 'unser'], BILDER = 'kz-bilder';
+  const LEER = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+  let fs, au, store, auth, user = null, fertig, install = null;
+  const da = new Promise(r => fertig = r);
+  const fehler = e => ({ code: { 'not-found': 'invalid_argument' }[e?.code] || String(e?.code || 'unavailable').replace(/^.*\//, '').replace(/-/g, '_'), message: e?.message || '' });
+
+  /* ---------- Anmeldeseite ---------- */
+  const box = document.createElement('div');
+  box.id = 'kz-tor';
+  box.innerHTML = `<style>#kz-tor{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;background:var(--bg);text-align:center;overflow:auto}#kz-tor[hidden]{display:none}#kz-tor>div{display:grid;gap:16px;justify-items:center;max-width:360px}#kz-tor img{width:112px;height:112px;border-radius:28px;box-shadow:var(--clay)}#kz-tor h1{font-size:32px}#kz-tor button{min-height:52px;padding:10px 26px;border-radius:26px;background:var(--redfill);color:#fff;font-weight:800;box-shadow:var(--clay)}#kz-tor button:disabled{opacity:.6}</style><div><img src="icon-192.png" alt=""><h1>Küchenzettel</h1><p id="kz-t" role="status"></p><button type="button" id="kz-b" hidden>Mit Google anmelden</button></div>`;
+  const el = id => box.querySelector('#' + id);
+  function tor(text, knopf) {
+    if (!box.isConnected) document.body.append(box);
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    box.hidden = !text; el('kz-t').textContent = text || ''; el('kz-b').hidden = !knopf; el('kz-b').textContent = knopf || '';
+  }
+  async function anmelden() {
+    const b = el('kz-b'); b.disabled = true;
+    try {
+      const p = new au.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
+      if (user) await au.signOut(auth);
+      await au.signInWithPopup(auth, p);
+    } catch (e) {
+      const c = e?.code || '';
+      if (!/popup-closed|cancelled-popup/.test(c)) tor(c.includes('popup-blocked') ? 'Dein Browser hat das Anmeldefenster blockiert. Erlaube es und versuche es noch einmal.' : c.includes('network') ? 'Keine Verbindung. Prüfe dein Netz und versuche es noch einmal.' : c.includes('unauthorized-domain') ? 'Diese Adresse ist in Firebase noch nicht freigegeben.' : 'Die Anmeldung hat nicht geklappt. Versuche es noch einmal.', 'Mit Google anmelden');
+    } finally { b.disabled = false }
+  }
+  el('kz-b').onclick = anmelden;
+
+  /* ---------- Start ---------- */
+  async function laden() {
+    for (;;) {
+      try { return await Promise.all(['app', 'auth', 'firestore'].map(n => import(FB + 'firebase-' + n + '.js'))) }
+      catch { await new Promise(r => { const t = setTimeout(r, 10000); addEventListener('online', () => { clearTimeout(t); r() }, { once: true }) }) }
+    }
+  }
+  async function start() {
+    if (!window.KZ_CONFIG) return tor('Fast fertig. Es fehlt nur noch die Verbindung zu Firebase.');
+    const [app, a, f] = await laden(); au = a; fs = f;
+    const A = app.initializeApp(window.KZ_CONFIG);
+    store = fs.initializeFirestore(A, { ignoreUndefinedProperties: true });
+    auth = au.getAuth(A); auth.languageCode = 'de';
+    au.onAuthStateChanged(auth, u => {
+      const vorher = user; user = u;
+      if (!u) { if (!vorher) tor('Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return }
+      if (vorher && vorher.uid !== u.uid) return location.reload();
+      if (gesperrt) return location.reload();
+      tor(''); fertig();
+    });
+  }
+  let gesperrt = false;
+  const zu = () => { gesperrt = true; tor(`${user?.email || 'Dieses Konto'} ist nicht freigeschaltet.`, 'Anderes Konto wählen') };
+  document.body.append(box); box.hidden = true; start();
+
+  /* ---------- Daten: gleiche Form wie in der Claude-Version ---------- */
+  const pfad = p => fs.doc(store, ...BASE, ...p.split('/'));
+  const schreib = f => async (...a) => { if (!navigator.onLine) throw { code: 'unavailable' }; try { return await f(...a) } catch (e) { throw fehler(e) } };
+  const ref = p => ({ set: schreib(d => fs.setDoc(pfad(p), d)), update: schreib(d => fs.updateDoc(pfad(p), d)), delete: schreib(() => fs.deleteDoc(pfad(p))) });
+  const abfrage = (c, t = []) => ({
+    orderBy: (k, r) => abfrage(c, [...t, fs.orderBy(k, r)]), limit: n => abfrage(c, [...t, fs.limit(n)]),
+    onSnapshot: (ok, no) => fs.onSnapshot(fs.query(fs.collection(store, ...BASE, c), ...t), { includeMetadataChanges: true },
+      s => ok({ metadata: { fromCache: s.metadata.fromCache }, docs: s.docs.map(d => ({ id: d.id, data: () => d.data() })) }),
+      e => { if (e?.code === 'permission-denied') zu(); no?.(fehler(e)) })
+  });
+  const db = { doc: ref, collection: c => abfrage(c) };
+
+  /* ---------- Bilder: in der Datenbank, dazu eine Kopie im Gerät ---------- */
+  const url = new Map(), laeuft = new Map(), key = id => new URL('_bild/' + encodeURIComponent(id), location.href).href;
+  const merke = async (id, b) => { try { await (await caches.open(BILDER)).put(key(id), new Response(b)) } catch { } };
+  function bildW(id) {
+    if (url.has(id)) return Promise.resolve(url.get(id));
+    if (!laeuft.has(id)) laeuft.set(id, (async () => {
+      let b = null;
+      try { b = await (await (await caches.open(BILDER)).match(key(id)))?.blob() } catch { }
+      if (!b) { await da; const s = await fs.getDoc(pfad('bilder/' + id)); if (!s.exists()) return ''; const d = s.data(); b = new Blob([d.b.toUint8Array()], { type: d.art || 'image/jpeg' }); merke(id, b) }
+      const u = URL.createObjectURL(b); url.set(id, u);
+      document.querySelectorAll('img[src$="#' + CSS.escape(id) + '"]').forEach(i => i.src = u);
+      return u;
+    })().catch(() => '').finally(() => laeuft.delete(id)));
+    return laeuft.get(id);
+  }
+  const bild = id => url.get(id) || (bildW(id), LEER + '#' + id);
+  const assets = { upload: async b => {
+    if (!navigator.onLine) throw { code: 'unavailable' };
+    if (b.size > 1000000) throw { code: 'too_large' };
+    const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    try { await Promise.race([fs.setDoc(pfad('bilder/' + id), { b: fs.Bytes.fromUint8Array(new Uint8Array(await b.arrayBuffer())), art: b.type || 'image/jpeg', t: Date.now() }), new Promise((_, n) => setTimeout(() => n({ code: 'unavailable' }), 45000))]) } catch (e) { throw fehler(e) }
+    url.set(id, URL.createObjectURL(b)); merke(id, b); return { id };
+  } };
+
+  /* ---------- Abmelden, Installieren ---------- */
+  async function abmelden() {
+    await au.signOut(auth);
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith('ek-')) localStorage.removeItem(k); await caches.delete(BILDER) } catch { }
+    location.reload();
+  }
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; dispatchEvent(new Event('kz-install')) });
+  addEventListener('appinstalled', () => { install = null; dispatchEvent(new Event('kz-install')) });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  try { navigator.storage?.persist?.() } catch { }
+  return {
+    use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
+    bild, bildW, abmelden, wer: () => user?.email || '',
+    installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
+  };
+})();
