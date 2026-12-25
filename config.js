@@ -1,3 +1,10 @@
 /* Zugangsdaten des Firebase-Projekts. Diese Werte sind nicht geheim, geschützt wird über die Regeln in Firebase.
    Solange hier null steht, zeigt die Seite nur einen Hinweis. */
-window.KZ_CONFIG = null;
+window.KZ_CONFIG = {
+  apiKey: "AIzaSyCpO9_Plsw7C_9wjPG5W0efTjJ78Yv2R6Q",
+  authDomain: "kuechenzettel-28d64.firebaseapp.com",
+  projectId: "kuechenzettel-28d64",
+  storageBucket: "kuechenzettel-28d64.firebasestorage.app",
+  messagingSenderId: "730772634986",
+  appId: "1:730772634986:web:670acaebcce338ab83b913"
+};
