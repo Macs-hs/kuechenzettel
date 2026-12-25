@@ -86,7 +86,7 @@ window.KZ = (() => {
     if (!navigator.onLine) throw { code: 'unavailable' };
     if (b.size > 1000000) throw { code: 'too_large' };
     const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    try { await Promise.race([fs.setDoc(pfad('bilder/' + id), { b: fs.Bytes.fromUint8Array(new Uint8Array(await b.arrayBuffer())), art: b.type || 'image/jpeg', t: Date.now() }), new Promise((_, n) => setTimeout(() => n({ code: 'unavailable' }), 45000))]) } catch (e) { throw fehler(e) }
+    try { await Promise.race([fs.setDoc(pfad('bilder/' + id), { b: fs.Bytes.fromUint8Array(new Uint8Array(await b.arrayBuffer())), art: b.type || 'image/jpeg', g: b.size, t: Date.now() }), new Promise((_, n) => setTimeout(() => n({ code: 'unavailable' }), 45000))]) } catch (e) { throw fehler(e) }
     url.set(id, URL.createObjectURL(b)); merke(id, b); return { id };
   } };
 
@@ -97,6 +97,16 @@ window.KZ = (() => {
     try { a = await fetch(window.KZ_HOLER.replace(/\/+$/, '') + '/?u=' + encodeURIComponent(adresse), { headers: { Authorization: 'Bearer ' + await user.getIdToken() }, signal }) } catch (e) { throw { code: signal?.aborted ? 'cancelled' : 'dienst' } }
     if (!a.ok) { let j = {}; try { j = await a.json() } catch { } throw { code: j.fehler || 'dienst', status: j.status } }
     return a;
+  }
+
+  /* ---------- Belegter Speicher: Anzahl und Größe aller Bilder, von Firebase zusammengezählt ---------- */
+  async function platz() {
+    await da;
+    const c = fs.collection(store, ...BASE, 'bilder'), z = async () => { const [a, b] = await Promise.all([fs.getAggregateFromServer(c, { n: fs.count(), g: fs.sum('g') }), fs.getCountFromServer(fs.query(c, fs.where('g', '>', 0)))]); return { ...a.data(), mit: b.data().count } };
+    let x = await z();
+    /* Bilder aus der ersten Fassung kennen ihre Größe noch nicht: einmal nachtragen */
+    if (x.mit < x.n) { for (const d of (await fs.getDocs(c)).docs) if (!(d.data().g > 0)) await fs.updateDoc(d.ref, { g: d.data().b.toUint8Array().length }); x = await z() }
+    return { n: x.n, g: x.g };
   }
 
   /* ---------- Abmelden, Installieren ---------- */
@@ -111,7 +121,7 @@ window.KZ = (() => {
   try { navigator.storage?.persist?.() } catch { }
   return {
     use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
-    holen: window.KZ_HOLER ? holen : null, bild, bildW, abmelden, wer: () => user?.email || '',
+    holen: window.KZ_HOLER ? holen : null, platz, bild, bildW, abmelden, wer: () => user?.email || '',
     installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
   };
 })();
