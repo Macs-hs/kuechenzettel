@@ -8,3 +8,5 @@ window.KZ_CONFIG = {
   messagingSenderId: "730772634986",
   appId: "1:730772634986:web:670acaebcce338ab83b913"
 };
+/* Adresse des Dienstes bei Cloudflare für den Link-Import (cloudflare-worker.js). Solange hier null steht, gibt es den Import nicht. */
+window.KZ_HOLER = null;

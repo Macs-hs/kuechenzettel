@@ -1,6 +1,6 @@
 /* Damit die App auch ohne Netz startet. Neue Fassungen kommen beim nächsten Öffnen mit Netz von selbst. */
 const APP = 'kz-app-1', FREMD = 'kz-fremd-1', BLEIBT = [APP, FREMD, 'kz-bilder'];
-const DATEIEN = ['./', 'kz.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const DATEIEN = ['./', 'kz.js', 'rezept.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(APP).then(c => c.addAll(DATEIEN.map(u => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('kz-') && !BLEIBT.includes(n)).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

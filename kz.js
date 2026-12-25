@@ -90,6 +90,15 @@ window.KZ = (() => {
     url.set(id, URL.createObjectURL(b)); merke(id, b); return { id };
   } };
 
+  /* ---------- Rezeptseiten holen: über den kleinen Dienst bei Cloudflare ---------- */
+  async function holen(adresse, signal) {
+    if (!navigator.onLine) throw { code: 'offline' };
+    await da; let a;
+    try { a = await fetch(window.KZ_HOLER.replace(/\/+$/, '') + '/?u=' + encodeURIComponent(adresse), { headers: { Authorization: 'Bearer ' + await user.getIdToken() }, signal }) } catch (e) { throw { code: signal?.aborted ? 'cancelled' : 'dienst' } }
+    if (!a.ok) { let j = {}; try { j = await a.json() } catch { } throw { code: j.fehler || 'dienst', status: j.status } }
+    return a;
+  }
+
   /* ---------- Abmelden, Installieren ---------- */
   async function abmelden() {
     await au.signOut(auth);
@@ -102,7 +111,7 @@ window.KZ = (() => {
   try { navigator.storage?.persist?.() } catch { }
   return {
     use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
-    bild, bildW, abmelden, wer: () => user?.email || '',
+    holen: window.KZ_HOLER ? holen : null, bild, bildW, abmelden, wer: () => user?.email || '',
     installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
   };
 })();
