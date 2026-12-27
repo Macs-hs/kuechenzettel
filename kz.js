@@ -109,10 +109,66 @@ window.KZ = (() => {
     return { n: x.n, g: x.g };
   }
 
+  /* ---------- Timer-Benachrichtigung, auch bei ausgeschaltetem Bildschirm ---------- */
+  const melden = (() => {
+    const geht = !!(window.KZ_HOLER && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
+    const ZETTEL = new URL('_timer', location.href).href, merk = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch { } }, hol = k => { try { return localStorage.getItem(k) } catch { return null } };
+    let kette = Promise.resolve(), liste = [], gesendet = '', uhr = 0, ok = true;
+    const an = () => geht && hol('ek-melden') === '1' && Notification.permission === 'granted';
+    const lies = async () => { try { return await (await (await caches.open('kz-timer')).match(ZETTEL))?.json() || {} } catch { return {} } };
+    /* nacheinander, damit sich zwei Änderungen am Zettel nicht überholen */
+    const aendere = f => kette = kette.then(async () => { const d = await lies(); await (await caches.open('kz-timer')).put(ZETTEL, new Response(JSON.stringify({ ...d, ...f(d) }))) }).catch(() => { });
+    async function dienst(daten) {
+      await da; if (!navigator.onLine) throw { code: 'offline' };
+      let a; try { a = await fetch(window.KZ_HOLER.replace(/\/+$/, '') + '/?timer=1', { headers: { Authorization: 'Bearer ' + await user.getIdToken(), ...(daten ? { 'Content-Type': 'application/json' } : {}) }, ...(daten ? { method: 'POST', body: JSON.stringify(daten), keepalive: true } : {}) }) } catch { throw { code: 'dienst' } }
+      let j = {}; try { j = await a.json() } catch { }
+      if (!a.ok) throw { code: j.fehler === 'bereit' || j.fehler === 'methode' ? 'alt' : j.fehler || 'dienst' };
+      return j;
+    }
+    const zeit = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), rest = ms => { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), z = n => String(n).padStart(2, '0'); return (h ? h + ':' + z(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + z(s % 60) };
+    /* Stille Zeile oben, solange der Timer läuft. Weggewischt bleibt weggewischt, bis sich am Timer etwas ändert */
+    async function zeilen() {
+      const r = await navigator.serviceWorker.ready; let alt = {}; try { alt = JSON.parse(hol('ek-zeilen')) || {} } catch { } const neu = {};
+      for (const t of liste) {
+        if (t.rung) { if (!document.hidden) neu[t.id] = 'ab'; else { neu[t.id] = alt[t.id]; continue } if (alt[t.id] !== 'ab') (await r.getNotifications({ tag: 'timer-' + t.id })).forEach(n => n.close()); continue }
+        const s = t.left != null ? 'p' + Math.round(t.left / 1000) : 'l' + t.ende; neu[t.id] = s; if (alt[t.id] === s) continue;
+        await r.showNotification(t.name, { body: t.left != null ? 'Angehalten, noch ' + rest(t.left) : 'Fertig um ' + zeit(t.ende) + ' Uhr', tag: 'timer-' + t.id, data: { id: t.id }, icon: 'icon-192.png', badge: 'badge.png', lang: 'de', silent: true, requireInteraction: true });
+      }
+      for (const id in alt) if (!(id in neu)) (await r.getNotifications({ tag: 'timer-' + id })).forEach(n => n.close());
+      merk('ek-zeilen', JSON.stringify(neu));
+    }
+    let zk = Promise.resolve();
+    async function sende() {
+      clearTimeout(uhr); if (!an()) return;
+      const t = liste.filter(x => !x.rung && x.left == null).map(x => ({ id: x.id, ende: x.ende })), s = JSON.stringify(t); if (s === gesendet) return;
+      try { const abo = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (!abo) throw { code: 'abo' }; await dienst({ geraet: abo.endpoint, timer: t }); gesendet = s; ok = true; if (JSON.stringify(liste.filter(x => !x.rung && x.left == null).map(x => ({ id: x.id, ende: x.ende }))) !== s) sende() }
+      catch (e) { if (t.length) { ok = false; uhr = setTimeout(sende, 20000) } }
+    }
+    addEventListener('online', sende); document.addEventListener('visibilitychange', () => { if (!document.hidden) sende() });
+    return {
+      geht, get an() { return an() }, get sicher() { return ok },
+      setze(l) { liste = l; if (!geht) return; aendere(() => ({ timer: l.filter(t => !t.rung) })); if (!an()) return; zk = zk.then(zeilen).catch(() => { }); clearTimeout(uhr); uhr = setTimeout(sende, 150) },
+      schon: async id => ((await lies()).gemeldet || []).includes(id),
+      /* was in der Benachrichtigung getippt wurde, während die App zu war */
+      async nachlesen() { const d = await lies(); if (d.aus?.length || d.auf) await aendere(() => ({ aus: [], auf: '' })); return { aus: d.aus || [], auf: d.auf || '' } },
+      async ein() {
+        if (await Notification.requestPermission() !== 'granted') throw { code: 'verboten' };
+        const j = await dienst(), k = Uint8Array.from(atob(j.schluessel.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)), r = await navigator.serviceWorker.ready;
+        let abo = await r.pushManager.getSubscription(); const gleich = x => { const b = new Uint8Array(x?.options?.applicationServerKey || []); return b.length === k.length && b.every((y, i) => y === k[i]) };
+        if (abo && !gleich(abo)) { await abo.unsubscribe(); abo = null }
+        if (!abo) try { abo = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k }) } catch (e) { console.warn('Abo', e); throw { code: 'abo' } }
+        merk('ek-melden', '1'); gesendet = ''; this.setze(liste); return j;
+      },
+      async aus() { merk('ek-melden', null); merk('ek-zeilen', null); try { const r = await navigator.serviceWorker.ready, abo = await r.pushManager.getSubscription(); (await r.getNotifications()).forEach(n => n.close()); if (abo) { try { await dienst({ geraet: abo.endpoint, timer: [] }) } catch { } await abo.unsubscribe() } } catch { } gesendet = '' },
+      stand: dienst.bind(null, null),
+      async probe() { const abo = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (!abo) throw { code: 'abo' }; await aendere(() => ({ probe: Date.now() })); await dienst({ geraet: abo.endpoint, timer: [...liste.filter(x => !x.rung && x.left == null).map(x => ({ id: x.id, ende: x.ende })), { id: 'probe', ende: Date.now() + 8000 }] }) }
+    };
+  })();
+
   /* ---------- Abmelden, Installieren ---------- */
   async function abmelden() {
-    await au.signOut(auth);
-    try { for (const k of Object.keys(localStorage)) if (k.startsWith('ek-')) localStorage.removeItem(k); await caches.delete(BILDER) } catch { }
+    await melden.aus(); await au.signOut(auth);
+    try { await caches.delete('kz-timer'); for (const k of Object.keys(localStorage)) if (k.startsWith('ek-')) localStorage.removeItem(k); await caches.delete(BILDER) } catch { }
     location.reload();
   }
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; dispatchEvent(new Event('kz-install')) });
@@ -121,7 +177,7 @@ window.KZ = (() => {
   try { navigator.storage?.persist?.() } catch { }
   return {
     use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
-    holen: window.KZ_HOLER ? holen : null, platz, bild, bildW, abmelden, wer: () => user?.email || '',
+    holen: window.KZ_HOLER ? holen : null, platz, melden, bild, bildW, abmelden, wer: () => user?.email || '',
     installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
   };
 })();
