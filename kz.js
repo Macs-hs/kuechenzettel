@@ -6,6 +6,11 @@ window.KZ = (() => {
   const da = new Promise(r => fertig = r);
   const fehler = e => ({ code: { 'not-found': 'invalid_argument' }[e?.code] || String(e?.code || 'unavailable').replace(/^.*\//, '').replace(/-/g, '_'), message: e?.message || '' });
 
+  /* ---------- Anmeldeverlauf: nur auf diesem Gerät, damit sich eine verlorene Anmeldung erklären lässt ---------- */
+  const lsHol = k => { try { return localStorage.getItem(k) } catch { return null } }, lsSetz = (k, v) => { try { localStorage.setItem(k, v) } catch { } };
+  const verlauf = () => { try { return JSON.parse(lsHol('kz-verlauf')) || [] } catch { return [] } }, notiz = t => lsSetz('kz-verlauf', JSON.stringify([...verlauf(), [Date.now(), t]].slice(-15)));
+  let selbst = false;
+
   /* ---------- Anmeldeseite ---------- */
   const box = document.createElement('div');
   box.id = 'kz-tor';
@@ -17,14 +22,18 @@ window.KZ = (() => {
     box.hidden = !text; el('kz-t').textContent = text || ''; el('kz-b').hidden = !knopf; el('kz-b').textContent = knopf || '';
   }
   async function anmelden() {
-    const b = el('kz-b'); b.disabled = true;
+    const b = el('kz-b'), anderes = !!user, mail = lsHol('kz-mail'); b.disabled = true;
     try {
-      const p = new au.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
-      if (user) await au.signOut(auth);
+      const p = new au.GoogleAuthProvider(); /* bekanntes Konto gleich vorschlagen */
+      p.setCustomParameters(mail && !anderes ? { login_hint: mail } : { prompt: 'select_account' });
+      if (user) { selbst = true; await au.signOut(auth); selbst = false }
+      notiz('Google-Fenster geöffnet');
       await au.signInWithPopup(auth, p);
     } catch (e) {
-      const c = e?.code || '';
-      if (!/popup-closed|cancelled-popup/.test(c)) tor(c.includes('popup-blocked') ? 'Dein Browser hat das Anmeldefenster blockiert. Erlaube es und versuche es noch einmal.' : c.includes('network') ? 'Keine Verbindung. Prüfe dein Netz und versuche es noch einmal.' : c.includes('unauthorized-domain') ? 'Diese Adresse ist in Firebase noch nicht freigegeben.' : 'Die Anmeldung hat nicht geklappt. Versuche es noch einmal.', 'Mit Google anmelden');
+      const c = e?.code || String(e?.message || e).slice(0, 80);
+      if (auth.currentUser) return;
+      notiz('Anmeldung fehlgeschlagen: ' + c.replace('auth/', ''));
+      if (!c.includes('cancelled-popup')) tor(c.includes('popup-closed') ? 'Die Anmeldung ist nicht angekommen: Das Google-Fenster ging zu, bevor sie fertig war. Tippe noch einmal und warte, bis es sich von selbst schließt.' : c.includes('popup-blocked') ? 'Dein Browser hat das Anmeldefenster blockiert. Erlaube es und versuche es noch einmal.' : c.includes('network') ? 'Keine Verbindung. Prüfe dein Netz und versuche es noch einmal.' : c.includes('unauthorized-domain') ? 'Diese Adresse ist in Firebase noch nicht freigegeben.' : 'Die Anmeldung hat nicht geklappt. Versuche es noch einmal.', 'Mit Google anmelden');
     } finally { b.disabled = false }
   }
   el('kz-b').onclick = anmelden;
@@ -44,14 +53,30 @@ window.KZ = (() => {
     auth = au.getAuth(A); auth.languageCode = 'de';
     au.onAuthStateChanged(auth, u => {
       const vorher = user; user = u;
-      if (!u) { if (!vorher) tor('Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return }
+      if (!u) {
+        if (!selbst) notiz(vorher ? 'Anmeldung von Firebase beendet' : lsHol('kz-mail') ? 'Geöffnet, Anmeldung war weg' : 'Geöffnet, Speicher war leer');
+        if (!vorher) tor('Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return
+      }
+      if (!angemeldet) { angemeldet = true; notiz(torOffen() ? 'Angemeldet' : 'Geöffnet, noch angemeldet') }
       if (vorher && vorher.uid !== u.uid) return location.reload();
       if (gesperrt) return location.reload();
       tor(''); fertig();
     });
   }
-  let gesperrt = false;
-  const zu = () => { gesperrt = true; tor(`${user?.email || 'Dieses Konto'} ist nicht freigeschaltet.`, 'Anderes Konto wählen') };
+  let gesperrt = false, angemeldet = false; const torOffen = () => box.isConnected && !box.hidden;
+  const zu = () => { if (gesperrt) return; gesperrt = true; notiz('Nicht freigeschaltet: ' + (user?.email || 'unbekannt')); tor(`${user?.email || 'Dieses Konto'} ist nicht freigeschaltet. Prüfe, ob es das richtige Konto ist.`, 'Anderes Konto wählen') };
+  /* Firebase lehnt gelegentlich ab, obwohl das Konto stimmt (Anmeldung noch nicht überall angekommen, Ausweis abgelaufen).
+     Darum erst mit frischem Ausweis nachfragen, bevor jemand ausgesperrt wird. true: darf, false: darf nicht, null: unklar */
+  let frage = null;
+  const darf = () => frage ||= (async () => {
+    for (let n = 0; n < 4; n++) {
+      if (!user) return null;
+      try { await user.getIdToken(true); await fs.getDocFromServer(pfad('settings/config')); if (n) notiz('Zugriff erst beim ' + (n + 1) + '. Versuch'); return true }
+      catch (e) { if (e?.code !== 'permission-denied') return null }
+      await new Promise(r => setTimeout(r, 1000 * (n + 1)));
+    }
+    return user ? false : null;
+  })().finally(() => setTimeout(() => frage = null, 500));
   document.body.append(box); box.hidden = true; start();
 
   /* ---------- Daten: gleiche Form wie in der Claude-Version ---------- */
@@ -60,9 +85,16 @@ window.KZ = (() => {
   const ref = p => ({ set: schreib(d => fs.setDoc(pfad(p), d)), update: schreib(d => fs.updateDoc(pfad(p), d)), delete: schreib(() => fs.deleteDoc(pfad(p))) });
   const abfrage = (c, t = []) => ({
     orderBy: (k, r) => abfrage(c, [...t, fs.orderBy(k, r)]), limit: n => abfrage(c, [...t, fs.limit(n)]),
-    onSnapshot: (ok, no) => fs.onSnapshot(fs.query(fs.collection(store, ...BASE, c), ...t), { includeMetadataChanges: true },
-      s => ok({ metadata: { fromCache: s.metadata.fromCache }, docs: s.docs.map(d => ({ id: d.id, data: () => d.data() })) }),
-      e => { if (e?.code === 'permission-denied') zu(); no?.(fehler(e)) })
+    onSnapshot: (ok, no) => { let ab = null, aus = false, mal = 0; const los = () => { if (!aus) ab = fs.onSnapshot(fs.query(fs.collection(store, ...BASE, c), ...t), { includeMetadataChanges: true },
+      s => { if (!s.metadata.fromCache) { mal = 0; if (user && lsHol('kz-mail') !== user.email) lsSetz('kz-mail', user.email || '') } ok({ metadata: { fromCache: s.metadata.fromCache }, docs: s.docs.map(d => ({ id: d.id, data: () => d.data() })) }) },
+      async e => {
+        if (e?.code !== 'permission-denied') return no?.(fehler(e));
+        if (aus || !user) return;
+        const j = await darf(); if (aus || !user) return;
+        if (j === false) { zu(); return no?.(fehler(e)) }
+        if (++mal > 5) return no?.(fehler(e));
+        setTimeout(los, j ? 200 : 5000);
+      }) }; los(); return () => { aus = true; ab?.() } }
   });
   const db = { doc: ref, collection: c => abfrage(c) };
 
@@ -167,7 +199,7 @@ window.KZ = (() => {
 
   /* ---------- Abmelden, Installieren ---------- */
   async function abmelden() {
-    await melden.aus(); await au.signOut(auth);
+    selbst = true; notiz('Selbst abgemeldet'); await melden.aus(); await au.signOut(auth);
     try { await caches.delete('kz-timer'); for (const k of Object.keys(localStorage)) if (k.startsWith('ek-')) localStorage.removeItem(k); await caches.delete(BILDER) } catch { }
     location.reload();
   }
@@ -177,7 +209,7 @@ window.KZ = (() => {
   try { navigator.storage?.persist?.() } catch { }
   return {
     use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
-    holen: window.KZ_HOLER ? holen : null, platz, melden, bild, bildW, abmelden, wer: () => user?.email || '',
+    holen: window.KZ_HOLER ? holen : null, platz, melden, bild, bildW, abmelden, wer: () => user?.email || '', verlauf,
     installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
   };
 })();
