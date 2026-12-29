@@ -102,7 +102,7 @@ window.KZ = (() => {
     for (let n = 0; ; n++) try { const s = await fs.getDocFromServer(d0('nutzer', user.uid)); altRegeln = false; return s.exists() ? s.data() : null }
     catch (e) { if (!NEIN(e)) throw e; if (n > 1) { altRegeln = true; return null } await pause(700); try { await user.getIdToken(true) } catch { } }
   }
-  const setzeHaus = h => { HAUS = h; lsSetz('kz-haus', h) };
+  const setzeHaus = h => { if (h !== lsHol('kz-haus')) lsSetz('kz-pz', ''); HAUS = h; lsSetz('kz-haus', h) };
   /* true: Haushalt steht fest, false: gehört zu keinem */
   async function finden() {
     const h = lsHol('kz-haus'); if (h) { HAUS = h; return true }
@@ -177,6 +177,9 @@ window.KZ = (() => {
      das Rezept im Buch, Favorit und „zuletzt eingekauft“ beim eigenen Haushalt. */
   const buecher = new Map(), rezepte = new Map(), buchAbo = new Map(), bildBuch = new Map(), bildG = new Map(); let merk = {}, merkAbo = null, buecherDa = false, buecherAlt = false, sende = () => { };
   let wo = {}; try { wo = JSON.parse(lsHol('ek-wo')) || {} } catch { }
+  /* Allein im Haushalt? „unser“ gehört immer zu zweit */
+  let zahl = +lsHol('kz-pz') || 0;
+  const zaehle = () => { if (HAUS === 'unser') return; fs.onSnapshot(fs.collection(store, ...basis(), 'zugang'), s => { if (s.metadata.fromCache || s.docs.length === zahl) return; zahl = s.docs.length; lsSetz('kz-pz', '' + zahl); dispatchEvent(new Event('kz-buch')) }, () => { }) };
   const inBuch = f => async (...a) => { for (let n = 0; ; n++) try { return await f(...a) } catch (e) { if (!NEIN(e)) throw e; if (n) throw { code: 'invalid_argument' }; await pause(1200); try { await user.getIdToken(true) } catch { } } };
   const privat = d => Object.fromEntries(Object.entries(d).filter(([k]) => k === 'fav' || k === 'last')), oeffentlich = d => Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'fav' && k !== 'last' && k !== 'buch'));
   const rezeptRef = id => {
@@ -207,7 +210,7 @@ window.KZ = (() => {
   const gemeinsam = () => { const l = []; wo = {}; for (const [b, m] of rezepte) for (const [id, d] of m) { wo[id] = b; l.push({ id, data: () => ({ ...d, fav: !!merk[id]?.fav, last: merk[id]?.last || 0, buch: b }) }) } if (buecherDa) lsSetz('ek-wo', JSON.stringify(wo)); return l };
 
   const abfrage = (c, t = []) => c === 'recipes' ? { onSnapshot: (ok, no) => {
-    let s0 = null; if (!buecherLaeuft) { buecherLaeuft = true; buecherHoeren() }
+    let s0 = null; if (!buecherLaeuft) { buecherLaeuft = true; buecherHoeren(); zaehle() }
     sende = () => { if (s0 && buecherDa) ok({ metadata: s0.metadata, docs: [...s0.docs, ...gemeinsam()] }) };
     return abfrage1(c, t).onSnapshot(s => { s0 = s; if (s.metadata.fromCache && !buecherDa) ok(s); else sende() }, no);
   } } : abfrage1(c, t);
@@ -262,7 +265,7 @@ window.KZ = (() => {
   /* Bücher verwalten: Adressen und Name ändert, wer es angelegt hat. Rezepte ändern alle */
   const buch = {
     liste: () => [...buecher].map(([id, x]) => ({ id, ...x, n: rezepte.get(id)?.size || 0, meins: x.von === user?.uid })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
-    get alt() { return buecherAlt }, get bereit() { return buecherDa }, get ich() { return (user?.email || '').toLowerCase() }, get haus() { return HAUS },
+    get alt() { return buecherAlt }, get bereit() { return buecherDa }, get ich() { return (user?.email || '').toLowerCase() }, get haus() { return HAUS }, get solo() { return HAUS !== 'unser' && zahl < 2 },
     neu: n => netz(async () => { const b = zufall(), z = await fs.getDocs(fs.collection(store, ...basis(), 'zugang')), m = new Set([user.email.toLowerCase(), ...z.docs.map(d => (d.data().mail || '').toLowerCase()).filter(Boolean)]); await fs.setDoc(d0('buecher', b), { name: n, von: user.uid, haus: HAUS, mails: [...m].slice(0, 20), t: Date.now() }); return b })(),
     aendern: (b, d) => netz(() => fs.updateDoc(d0('buecher', b), d))(),
     /* alle aus dem eigenen Haushalt aufnehmen, die noch fehlen */
