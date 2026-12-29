@@ -305,7 +305,7 @@ window.KZ = (() => {
 
   /* ---------- Haushalte, Einladungen, geteilte Rezepte ---------- */
   const adresse = q => location.origin + location.pathname.replace(/index\.html$/, '') + '?' + q;
-  const netz = f => async (...a) => { await da; if (!navigator.onLine) throw { code: 'offline' }; try { return await f(...a) } catch (e) { throw ['voll', 'platz', 'offen', 'weg', 'offline'].includes(e?.code) ? e : { code: NEIN(e) ? 'regeln' : 'fehler', e } } };
+  const netz = f => async (...a) => { await da; if (!navigator.onLine) throw { code: 'offline' }; try { return await f(...a) } catch (e) { throw ['voll', 'platz', 'besetzt', 'offen', 'weg', 'offline'].includes(e?.code) ? e : { code: NEIN(e) ? 'regeln' : 'fehler', e } } };
   const zusage = async () => { const h = (await fs.getDocs(fs.collection(store, 'haushalte'))).docs.map(d => ({ id: d.id, ...d.data() })), e = (await fs.getDocs(fs.collection(store, 'einladungen'))).docs.map(d => ({ id: d.id, ...d.data() })).filter(x => !x.genutzt && x.bis > Date.now()); return { h, e, summe: h.reduce((a, x) => a + (x.limit || 0), 0) + (h.some(x => x.id === 'unser') ? 0 : MEIN) + e.filter(x => x.art === 'neu').reduce((a, x) => a + (x.limit || 0), 0) } };
   const haus = {
     get id() { return HAUS },
@@ -330,7 +330,17 @@ window.KZ = (() => {
     alle: netz(async () => ({ ...await zusage(), hart: HART, max: MEIN })), zurueck: netz(c => fs.deleteDoc(d0('einladungen', c))),
     umbenennen: netz(async n => { await fs.updateDoc(zettel(), { name: n }); await fs.setDoc(d0('nutzer', user.uid), { haus: HAUS, alle: { [HAUS]: n } }, { merge: true }); lsSetz('kz-hname', n) }),
     grenze: netz((h, n) => fs.updateDoc(d0('haushalte', h), { limit: n })),
-    entfernen: netz(id => fs.deleteDoc(d0('haushalte', HAUS, 'zugang', id))),
+    entfernen: netz((id, h = HAUS) => fs.deleteDoc(d0('haushalte', h, 'zugang', id))),
+    personen: netz(async h => (await fs.getDocs(fs.collection(store, 'haushalte', h, 'zugang'))).docs.map(d => ({ id: d.id, name: d.data().name || d.data().mail || 'Ohne Namen', mail: d.data().mail || '', ich: d.id === user.uid }))),
+    /* Verlassenen Haushalt samt Inhalt löschen. Geht nur, wenn niemand mehr dazugehört */
+    loeschen: netz(async (h, samml) => {
+      if (h === 'unser' || h === HAUS) throw { code: 'weg' };
+      for (const e of (await zusage()).e) if (e.haus === h) await fs.deleteDoc(d0('einladungen', e.id));
+      if ((await fs.getDocs(fs.collection(store, 'haushalte', h, 'zugang'))).docs.length) throw { code: 'besetzt' };
+      await fs.updateDoc(d0('haushalte', h), { zu: true });
+      for (const c of samml) { const l = (await fs.getDocs(fs.collection(store, 'haushalte', h, c))).docs; for (let i = 0; i < l.length; i += 20) await Promise.all(l.slice(i, i + 20).map(d => fs.deleteDoc(d0('haushalte', h, c, d.id)))) }
+      await fs.deleteDoc(d0('haushalte', h));
+    }),
     wechseln: netz(async h => { if (offen()) throw { code: 'offen' }; await fs.setDoc(d0('nutzer', user.uid), { haus: h, alle: { [HAUS]: lsHol('kz-hname') || 'Unser Haushalt' } }, { merge: true }); setzeHaus(h); leeren(); location.reload() }),
     teilen: netz(async (r, b) => {
       const c = zufall(), d = { r: JSON.stringify(r), titel: r.title, von: (user.displayName || '').split(' ')[0], g: b ? b.size : 0, bis: Date.now() + 5184e6, t: Date.now() };

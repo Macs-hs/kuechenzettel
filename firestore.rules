@@ -26,6 +26,9 @@ service cloud.firestore {
       return einladung(c).genutzt == '' && einladung(c).bis > jetzt() && danach(c).genutzt == ich();
     }
 
+    // Ein verlassener Haushalt, den der Chef gerade auflöst. Der erste Haushalt lässt sich nie löschen
+    function aufgeloest(h) { return h != 'unser' && 'zu' in haus(h) && haus(h).zu == true; }
+
     // Speichergrenze: Das Bild muss mitgezählt werden, und die Summe darf die Grenze nicht überschreiten
     function haus(h) { return get(/databases/$(database)/documents/haushalte/$(h)).data; }
     function hausDanach(h) { return getAfter(/databases/$(database)/documents/haushalte/$(h)).data; }
@@ -94,13 +97,14 @@ service cloud.firestore {
           && einladung(neu().code).art == 'neu' && danach(neu().code).haus == h
           && neu().limit == einladung(neu().code).limit && neu().belegt == 0 && neu().inhaber == ich());
       allow update: if (drin(h) && neu().diff(resource.data).affectedKeys().hasOnly(['name', 'belegt', 't']))
-        || (chef() && neu().diff(resource.data).affectedKeys().hasOnly(['limit']) && neu().limit <= 100000000);
+        || (chef() && neu().diff(resource.data).affectedKeys().hasOnly(['limit', 'zu']) && neu().limit <= 100000000);
+      allow delete: if chef() && aufgeloest(h);
 
       // Wer dazugehört. Beitreten geht mit einer gültigen Einladung oder, wenn man schon einen Haushalt hat,
       // über ein gemeinsames Rezeptbuch, das diesen Haushalt anbietet (Zusammenziehen)
       match /zugang/{uid} {
         allow get: if (da() && uid == ich()) || drin(h);
-        allow list: if drin(h);
+        allow list: if drin(h) || chef();
         allow create: if da() && uid == ich() && ((h == 'unser' && wir())
           || ('code' in neu() && gueltig(neu().code) && danach(neu().code).haus == h
             && (einladung(neu().code).art == 'haushalt'
@@ -122,6 +126,10 @@ service cloud.firestore {
         allow get: if (da() && resource.data.bis > jetzt()) || drin(h);
         allow list, delete: if drin(h);
         allow create: if drin(h) && id.size() >= 20 && ((!('b' in neu()) && neu().g == 0) || passt(h));
+      }
+
+      match /{sammlung}/{id} {
+        allow read, delete: if chef() && aufgeloest(h);
       }
 
       // Listen, Rezepte, Menüs und alles andere
