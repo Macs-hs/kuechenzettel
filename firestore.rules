@@ -35,6 +35,38 @@ service cloud.firestore {
         && hausDanach(h).belegt <= haus(h).limit;
     }
 
+    // Gemeinsame Rezeptbücher: Zugang hat, wessen Google-Adresse im Buch steht. Alle darin dürfen Rezepte ändern
+    function mail() { return request.auth.token.email.lower(); }
+    function buch(b) { return get(/databases/$(database)/documents/buecher/$(b)).data; }
+    function mit(b) { return da() && mail() in buch(b).mails; }
+
+    match /buecher/{b} {
+      allow get, list: if da() && mail() in resource.data.mails;
+      allow create: if da() && b.size() >= 20 && neu().von == ich() && mail() in neu().mails && neu().mails.size() <= 20
+        && drin(neu().haus);
+      allow update: if da() && ((resource.data.von == ich() && mail() in neu().mails && neu().mails.size() <= 20
+            && neu().diff(resource.data).affectedKeys().hasOnly(['name', 'mails']))
+        || (mail() in resource.data.mails && neu().diff(resource.data).affectedKeys().hasOnly(['mails'])
+            && neu().mails == resource.data.mails.removeAll([mail()]))
+        // Wer dabei ist, darf Leute aus dem eigenen Haushalt dazuholen, einen nach dem anderen
+        || (mail() in resource.data.mails && neu().diff(resource.data).affectedKeys().hasOnly(['mails', 'dazu'])
+            && neu().mails.size() <= 20 && drin(neu().dazu.haus)
+            && neu().mails == resource.data.mails.concat([
+              get(/databases/$(database)/documents/haushalte/$(neu().dazu.haus)/zugang/$(neu().dazu.uid)).data.mail.lower()]))
+        || (mail() in resource.data.mails && neu().diff(resource.data).affectedKeys().hasOnly(['ziel', 'zielName', 'zielVon'])
+            && (neu().ziel == '' || drin(neu().ziel))));
+      allow delete: if da() && resource.data.von == ich() && resource.data.mails.size() == 1;
+
+      match /rezepte/{id} {
+        allow read, write: if mit(b);
+      }
+      // Das Bild zählt zur Speichergrenze des Haushalts, der es hochlädt
+      match /bilder/{id} {
+        allow read, delete: if mit(b);
+        allow create: if mit(b) && drin(neu().haus) && passt(neu().haus);
+      }
+    }
+
     // Merkt sich, in welchem Haushalt ein Konto gerade ist
     match /nutzer/{uid} {
       allow read, write: if da() && uid == ich();
@@ -64,14 +96,17 @@ service cloud.firestore {
       allow update: if (drin(h) && neu().diff(resource.data).affectedKeys().hasOnly(['name', 'belegt', 't']))
         || (chef() && neu().diff(resource.data).affectedKeys().hasOnly(['limit']) && neu().limit <= 400000000);
 
-      // Wer dazugehört. Beitreten geht nur mit einer gültigen Einladung
+      // Wer dazugehört. Beitreten geht mit einer gültigen Einladung oder, wenn man schon einen Haushalt hat,
+      // über ein gemeinsames Rezeptbuch, das diesen Haushalt anbietet (Zusammenziehen)
       match /zugang/{uid} {
         allow get: if (da() && uid == ich()) || drin(h);
         allow list: if drin(h);
         allow create: if da() && uid == ich() && ((h == 'unser' && wir())
-          || (gueltig(neu().code) && danach(neu().code).haus == h
+          || ('code' in neu() && gueltig(neu().code) && danach(neu().code).haus == h
             && (einladung(neu().code).art == 'haushalt'
-              || !exists(/databases/$(database)/documents/haushalte/$(h)))));
+              || !exists(/databases/$(database)/documents/haushalte/$(h))))
+          || ('buch' in neu() && 'alt' in neu() && neu().buch is string && neu().alt is string && mit(neu().buch) && buch(neu().buch).ziel == h
+            && exists(/databases/$(database)/documents/haushalte/$(neu().alt)/zugang/$(ich()))));
         allow delete: if (da() && uid == ich()) || chef() || (h == 'unser' && wir())
           || (h != 'unser' && drin(h) && haus(h).inhaber == ich());
       }

@@ -141,7 +141,7 @@ window.KZ = (() => {
   }
   const offen = () => { try { return Object.keys(JSON.parse(lsHol('ek-offen')) || {}).length } catch { return 0 } };
   /* Was dieses Gerät vom bisherigen Haushalt gemerkt hat */
-  const leeren = () => { try { for (const k of Object.keys(localStorage)) if (/^ek-(stand|offen|cook|entwurf|auf|such|list|platz)$/.test(k)) localStorage.removeItem(k) } catch { } };
+  const leeren = () => { try { for (const k of Object.keys(localStorage)) if (/^ek-(stand|offen|cook|entwurf|auf|such|list|platz|wo|buch)$/.test(k)) localStorage.removeItem(k) } catch { } };
   const anderes = async () => { selbst = true; await au.signOut(auth); location.reload(); await new Promise(() => { }) };
   let meldung = '';
   async function ankommen() {
@@ -170,8 +170,49 @@ window.KZ = (() => {
   /* ---------- Daten: gleiche Form wie in der Claude-Version ---------- */
   const pfad = p => fs.doc(store, ...basis(), ...p.split('/'));
   const schreib = f => async (...a) => { if (!navigator.onLine) throw { code: 'unavailable' }; try { return await f(...a) } catch (e) { throw fehler(e) } };
-  const ref = p => ({ set: schreib(d => fs.setDoc(pfad(p), d)), update: schreib(d => fs.updateDoc(pfad(p), d)), delete: schreib(() => fs.deleteDoc(pfad(p))) });
-  const abfrage = (c, t = []) => ({
+  const ref = p => p.startsWith('recipes/') ? rezeptRef(p.slice(8)) : ({ set: schreib(d => fs.setDoc(pfad(p), d)), update: schreib(d => fs.updateDoc(pfad(p), d)), delete: schreib(() => fs.deleteDoc(pfad(p))) });
+
+  /* ---------- Gemeinsame Rezeptbücher ----------
+     Die App bekommt eigene und gemeinsame Rezepte in einer Liste, gemeinsame tragen „buch“. Gespeichert wird getrennt:
+     das Rezept im Buch, Favorit und „zuletzt eingekauft“ beim eigenen Haushalt. */
+  const buecher = new Map(), rezepte = new Map(), buchAbo = new Map(), bildBuch = new Map(), bildG = new Map(); let merk = {}, merkAbo = null, buecherDa = false, buecherAlt = false, sende = () => { };
+  let wo = {}; try { wo = JSON.parse(lsHol('ek-wo')) || {} } catch { }
+  const inBuch = f => async (...a) => { for (let n = 0; ; n++) try { return await f(...a) } catch (e) { if (!NEIN(e)) throw e; if (n) throw { code: 'invalid_argument' }; await pause(1200); try { await user.getIdToken(true) } catch { } } };
+  const privat = d => Object.fromEntries(Object.entries(d).filter(([k]) => k === 'fav' || k === 'last')), oeffentlich = d => Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'fav' && k !== 'last' && k !== 'buch'));
+  const rezeptRef = id => {
+    const eigen = () => pfad('recipes/' + id), dort = b => d0('buecher', b, 'rezepte', id), notiere = async d => { const x = privat(d); if (Object.keys(x).length) await fs.setDoc(pfad('merk/' + id), x, { merge: true }) };
+    return {
+      set: schreib(async d => { const b = d.buch; if (!b) return fs.setDoc(eigen(), oeffentlichMit(d)); wo[id] = b; const alt = rezepte.get(b)?.get(id), g = d.img && (bildG.get(d.img) || (alt?.img === d.img && alt.bh ? { bh: alt.bh, bg: alt.bg } : null)); await inBuch(() => fs.setDoc(dort(b), { ...oeffentlich(d), bh: '', bg: 0, ...g, geaendert: Date.now() }))(); if (alt?.img && alt.img !== d.img) setTimeout(() => bildWeg(b, alt.img), 40000); if (d.fav || d.last || merk[id]) await notiere(d) }),
+      update: schreib(async d => { const b = wo[id]; if (!b) return fs.updateDoc(eigen(), d); const o = oeffentlich(d); if (Object.keys(o).length) await inBuch(() => fs.updateDoc(dort(b), { ...o, geaendert: Date.now() }))(); await notiere(d) }),
+      delete: schreib(async () => { const b = wo[id]; if (!b) return fs.deleteDoc(eigen()); const img = rezepte.get(b)?.get(id)?.img; await inBuch(() => fs.deleteDoc(dort(b)))(); if (img) setTimeout(() => bildWeg(b, img), 40000) })
+    };
+  };
+  const oeffentlichMit = d => { const { buch, ...x } = d; return x };
+  /* Bild eines gelöschten Rezepts entfernen, wenn es nach der Frist zum Rückgängigmachen niemand mehr braucht */
+  const bildWeg = async (b, img) => { try { if (![...(rezepte.get(b)?.values() || [])].some(r => r.img === img)) await fs.deleteDoc(d0('buecher', b, 'bilder', img)) } catch { } };
+  function buecherHoeren() {
+    let mal = 0; const M = user.email.toLowerCase(), melde = () => { dispatchEvent(new Event('kz-buch')); sende() }, fertigB = () => { if (!buecherDa && [...buecher.keys()].every(b => rezepte.has(b))) buecherDa = true };
+    setTimeout(() => { if (!buecherDa) { buecherDa = true; sende() } }, 5000);
+    const los = () => fs.onSnapshot(fs.query(fs.collection(store, 'buecher'), fs.where('mails', 'array-contains', M)), s => {
+      buecher.clear(); for (const d of s.docs) buecher.set(d.id, d.data());
+      for (const [b, ab] of buchAbo) if (!buecher.has(b)) { ab(); buchAbo.delete(b); rezepte.delete(b) }
+      for (const b of buecher.keys()) if (!buchAbo.has(b)) buchAbo.set(b, fs.onSnapshot(fs.collection(store, 'buecher', b, 'rezepte'), t => {
+        const m = new Map(t.docs.map(d => [d.id, d.data()])); rezepte.set(b, m); for (const r of m.values()) if (r.img) bildBuch.set(r.img, b); fertigB(); melde();
+      }, () => { buchAbo.delete(b); rezepte.set(b, new Map()); fertigB(); melde() }));
+      if (buecher.size && !merkAbo) merkAbo = fs.onSnapshot(fs.collection(store, ...basis(), 'merk'), t => { merk = Object.fromEntries(t.docs.map(d => [d.id, d.data()])); sende() }, () => { });
+      fertigB(); melde();
+    }, e => { if (NEIN(e) && mal++ < 2) return setTimeout(los, 2500); if (NEIN(e)) buecherAlt = true; buecherDa = true; melde() });
+    los();
+  }
+  const gemeinsam = () => { const l = []; wo = {}; for (const [b, m] of rezepte) for (const [id, d] of m) { wo[id] = b; l.push({ id, data: () => ({ ...d, fav: !!merk[id]?.fav, last: merk[id]?.last || 0, buch: b }) }) } if (buecherDa) lsSetz('ek-wo', JSON.stringify(wo)); return l };
+
+  const abfrage = (c, t = []) => c === 'recipes' ? { onSnapshot: (ok, no) => {
+    let s0 = null; if (!buecherLaeuft) { buecherLaeuft = true; buecherHoeren() }
+    sende = () => { if (s0 && buecherDa) ok({ metadata: s0.metadata, docs: [...s0.docs, ...gemeinsam()] }) };
+    return abfrage1(c, t).onSnapshot(s => { s0 = s; if (s.metadata.fromCache && !buecherDa) ok(s); else sende() }, no);
+  } } : abfrage1(c, t);
+  let buecherLaeuft = false;
+  const abfrage1 = (c, t = []) => ({
     orderBy: (k, r) => abfrage(c, [...t, fs.orderBy(k, r)]), limit: n => abfrage(c, [...t, fs.limit(n)]),
     onSnapshot: (ok, no) => { let ab = null, aus = false, mal = 0; const los = () => { if (!aus) ab = fs.onSnapshot(fs.query(fs.collection(store, ...basis(), c), ...t), { includeMetadataChanges: true },
       s => { if (!s.metadata.fromCache) { mal = 0; if (user && lsHol('kz-mail') !== user.email) lsSetz('kz-mail', user.email || '') } ok({ metadata: { fromCache: s.metadata.fromCache }, docs: s.docs.map(d => ({ id: d.id, data: () => d.data() })) }) },
@@ -194,7 +235,7 @@ window.KZ = (() => {
     if (!laeuft.has(id)) laeuft.set(id, (async () => {
       let b = null;
       try { b = await (await (await caches.open(BILDER)).match(key(id)))?.blob() } catch { }
-      if (!b) { await da; const s = await fs.getDoc(pfad('bilder/' + id)); if (!s.exists()) return ''; const d = s.data(); b = new Blob([d.b.toUint8Array()], { type: d.art || 'image/jpeg' }); merke(id, b) }
+      if (!b) { await da; const w = bildBuch.get(id), s = await fs.getDoc(w ? d0('buecher', w, 'bilder', id) : pfad('bilder/' + id)); if (!s.exists()) return ''; const d = s.data(); b = new Blob([d.b.toUint8Array()], { type: d.art || 'image/jpeg' }); merke(id, b) }
       const u = URL.createObjectURL(b); url.set(id, u);
       document.querySelectorAll('img[src$="#' + CSS.escape(id) + '"]').forEach(i => i.src = u);
       return u;
@@ -210,13 +251,25 @@ window.KZ = (() => {
     t.set(ziel, daten);
   });
   const roh = async b => fs.Bytes.fromUint8Array(new Uint8Array(await b.arrayBuffer()));
-  const assets = { upload: async b => {
+  const assets = { upload: async (b, buch) => {
     if (!navigator.onLine) throw { code: 'unavailable' };
     if (b.size > 1000000) throw { code: 'too_large' };
     const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    try { await Promise.race([mitZaehlen(pfad('bilder/' + id), { b: await roh(b), art: b.type || 'image/jpeg', g: b.size, t: Date.now() }), new Promise((_, n) => setTimeout(() => n({ code: 'unavailable' }), 45000))]) } catch (e) { throw fehler(e) }
-    url.set(id, URL.createObjectURL(b)); merke(id, b); return { id };
+    try { await Promise.race([mitZaehlen(buch ? d0('buecher', buch, 'bilder', id) : pfad('bilder/' + id), { b: await roh(b), art: b.type || 'image/jpeg', g: b.size, t: Date.now(), ...(buch ? { haus: HAUS } : {}) }), new Promise((_, n) => setTimeout(() => n({ code: 'unavailable' }), 45000))]) } catch (e) { throw fehler(e) }
+    if (buch) { bildBuch.set(id, buch); bildG.set(id, { bh: HAUS, bg: b.size }) } url.set(id, URL.createObjectURL(b)); merke(id, b); return { id, g: b.size };
   } };
+
+  /* Bücher verwalten: Adressen und Name ändert, wer es angelegt hat. Rezepte ändern alle */
+  const buch = {
+    liste: () => [...buecher].map(([id, x]) => ({ id, ...x, n: rezepte.get(id)?.size || 0, meins: x.von === user?.uid })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
+    get alt() { return buecherAlt }, get bereit() { return buecherDa }, get ich() { return (user?.email || '').toLowerCase() }, get haus() { return HAUS },
+    neu: n => netz(async () => { const b = zufall(), z = await fs.getDocs(fs.collection(store, ...basis(), 'zugang')), m = new Set([user.email.toLowerCase(), ...z.docs.map(d => (d.data().mail || '').toLowerCase()).filter(Boolean)]); await fs.setDoc(d0('buecher', b), { name: n, von: user.uid, haus: HAUS, mails: [...m].slice(0, 20), t: Date.now() }); return b })(),
+    aendern: (b, d) => netz(() => fs.updateDoc(d0('buecher', b), d))(),
+    /* alle aus dem eigenen Haushalt aufnehmen, die noch fehlen */
+    dazuholen: b => netz(async () => { let m = [...buecher.get(b).mails], n = 0; for (const d of (await fs.getDocs(fs.collection(store, ...basis(), 'zugang'))).docs) { const x = (d.data().mail || '').toLowerCase(); if (!x || m.includes(x) || m.length >= 20) continue; m = [...m, x]; await fs.updateDoc(d0('buecher', b), { mails: m, dazu: { haus: HAUS, uid: d.id } }); n++ } return n })(),
+    verlassen: b => netz(() => fs.updateDoc(d0('buecher', b), { mails: buecher.get(b).mails.filter(m => m !== user.email.toLowerCase()) }))(),
+    aufloesen: b => netz(async () => { for (const c of ['rezepte', 'bilder']) for (const d of (await fs.getDocs(fs.collection(store, 'buecher', b, c))).docs) await fs.deleteDoc(d.ref); await fs.deleteDoc(d0('buecher', b)) })()
+  };
 
   /* ---------- Rezeptseiten holen: über den kleinen Dienst bei Cloudflare ---------- */
   async function holen(adresse, signal) {
@@ -235,10 +288,10 @@ window.KZ = (() => {
     /* Bilder aus der ersten Fassung kennen ihre Größe noch nicht: einmal nachtragen */
     if (x.mit < x.n) { for (const d of (await fs.getDocs(c)).docs) if (!(d.data().g > 0)) await fs.updateDoc(d.ref, { g: d.data().b.toUint8Array().length }); x = await z() }
     let y = { n: 0, g: 0 }; try { y = (await fs.getAggregateFromServer(fs.collection(store, ...basis(), 'geteilt'), { n: fs.count(), g: fs.sum('g') })).data() } catch { }
-    let limit = HAUS === 'unser' ? MEIN : GAST; const g = x.g + (y.g || 0);
+    let limit = HAUS === 'unser' ? MEIN : GAST; let bg = 0; for (const m of rezepte.values()) for (const r of m.values()) if (r.bh === HAUS) bg += r.bg || 0; const g = x.g + (y.g || 0) + bg;
     /* Zählstelle berichtigen, falls Bilder gelöscht wurden oder früher nicht mitgezählt waren */
-    try { const s = await fs.getDocFromServer(zettel()); if (s.exists()) { const z = s.data(); limit = z.limit; lsSetz('kz-hname', z.name || ''); if (z.belegt !== g) await fs.updateDoc(zettel(), { belegt: g }) } } catch { }
-    return { n: x.n, g, limit, teil: y.n || 0 };
+    try { const s = await fs.getDocFromServer(zettel()); if (s.exists()) { const z = s.data(); limit = z.limit; lsSetz('kz-hname', z.name || ''); if (z.belegt !== g && buecherDa) await fs.updateDoc(zettel(), { belegt: g }) } } catch { }
+    return { n: x.n, g, limit, teil: y.n || 0, buch: bg };
   }
   /* Bilder löschen, die in keinem Rezept mehr stehen. Neuere als eine Woche bleiben, sie könnten noch unterwegs sein */
   async function raeumen(benutzt) {
@@ -249,7 +302,7 @@ window.KZ = (() => {
 
   /* ---------- Haushalte, Einladungen, geteilte Rezepte ---------- */
   const adresse = q => location.origin + location.pathname.replace(/index\.html$/, '') + '?' + q;
-  const netz = f => async (...a) => { await da; if (!navigator.onLine) throw { code: 'offline' }; try { return await f(...a) } catch (e) { throw e?.code === 'voll' || e?.code === 'platz' ? e : { code: NEIN(e) ? 'regeln' : 'fehler', e } } };
+  const netz = f => async (...a) => { await da; if (!navigator.onLine) throw { code: 'offline' }; try { return await f(...a) } catch (e) { throw ['voll', 'platz', 'offen', 'weg', 'offline'].includes(e?.code) ? e : { code: NEIN(e) ? 'regeln' : 'fehler', e } } };
   const zusage = async () => { const h = (await fs.getDocs(fs.collection(store, 'haushalte'))).docs.map(d => ({ id: d.id, ...d.data() })), e = (await fs.getDocs(fs.collection(store, 'einladungen'))).docs.map(d => ({ id: d.id, ...d.data() })).filter(x => !x.genutzt && x.bis > Date.now()); return { h, e, summe: h.reduce((a, x) => a + (x.limit || 0), 0) + (h.some(x => x.id === 'unser') ? 0 : MEIN) + e.filter(x => x.art === 'neu').reduce((a, x) => a + (x.limit || 0), 0) } };
   const haus = {
     get id() { return HAUS },
@@ -277,6 +330,32 @@ window.KZ = (() => {
       if (b) await mitZaehlen(pfad('geteilt/' + c), { ...d, b: await roh(b), art: b.type || 'image/jpeg' }); else await fs.setDoc(pfad('geteilt/' + c), d);
       return adresse('r=' + HAUS + '.' + c);
     }),
+    /* Über ein gemeinsames Rezeptbuch in den angebotenen Haushalt ziehen. mit: eigene Rezepte und Listen dorthin kopieren */
+    zusammen: netz(async (b, mit) => {
+      if (offen()) throw { code: 'offen' }; const x = buecher.get(b), h = x?.ziel, alt = HAUS; if (!h || h === alt) throw { code: 'weg' };
+      const z = d0('haushalte', h, 'zugang', user.uid); if (!(await fs.getDocFromServer(z)).exists()) await fs.setDoc(z, { name: user.displayName || user.email, mail: user.email || '', buch: b, alt, t: Date.now() });
+      await fs.setDoc(d0('nutzer', user.uid), { haus: h, alle: { [alt]: lsHol('kz-hname') || 'Unser Haushalt', [h]: x.zielName || '' } }, { merge: true });
+      if (mit) lsSetz('kz-umzug', alt); lsSetz('kz-hname', x.zielName || ''); setzeHaus(h); leeren(); location.reload();
+    }),
+    /* Kopiert aus dem alten Haushalt, was im neuen fehlt. Der alte bleibt unverändert. Lässt sich beliebig oft wiederholen */
+    async umzug(sag) {
+      const alt = lsHol('kz-umzug'); if (!alt || alt === HAUS) return null; await da; if (!navigator.onLine) throw { code: 'offline' };
+      const hol = async (h, c) => (await fs.getDocs(fs.collection(store, 'haushalte', h, c))).docs.map(d => [d.id, d.data()]), neuId = {}; let n = 0, voll = 0;
+      for (const c of ['cats', 'labels', 'lists', 'standard', 'recipes', 'menus', 'items']) {
+        const da2 = new Map(await hol(HAUS, c)), l = (await hol(alt, c)).filter(([, d]) => c !== 'items' || !d.done); let k = 0;
+        for (let [id, d] of l) {
+          if (c === 'recipes') { if (++k % 5 === 1) sag?.(k + ' von ' + l.length);
+            const g = [...da2].find(([, x]) => x.title === d.title); if (g) { neuId[id] = g[0]; continue }
+            if (da2.has(id)) { neuId[id] = 'r' + zufall().slice(0, 12); id = neuId[id] }
+            if (d.img) { try { const s = await fs.getDoc(d0('haushalte', alt, 'bilder', d.img)), q = s.exists() ? s.data() : null; d = { ...d, img: q ? (await assets.upload(new Blob([q.b.toUint8Array()], { type: q.art }))).id : null } } catch (e) { if (e?.code !== 'voll') throw e; voll++; d = { ...d, img: null } } }
+          }
+          if (c === 'menus') d = { ...d, parts: (d.parts || []).map(p => neuId[p.id] ? { ...p, id: neuId[p.id] } : p) };
+          if (da2.has(id)) continue;
+          await fs.setDoc(d0('haushalte', HAUS, c, id), d); if (c === 'recipes' || c === 'menus') n++;
+        }
+      }
+      try { localStorage.removeItem('kz-umzug') } catch { } return { n, voll };
+    },
     /* Rezept aus einem Link, der gerade geöffnet wurde. null: es gibt keinen */
     geteilt: async () => {
       const l = link()?.r; if (!l) return null; await da; if (!navigator.onLine) throw { code: 'offline' };
@@ -353,7 +432,7 @@ window.KZ = (() => {
   try { navigator.storage?.persist?.() } catch { }
   return {
     use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
-    holen: window.KZ_HOLER ? holen : null, platz, raeumen, haus, melden, bild, bildW, abmelden, wer: () => user?.email || '', verlauf,
+    holen: window.KZ_HOLER ? holen : null, platz, raeumen, haus, buch, melden, bild, bildW, abmelden, wer: () => user?.email || '', verlauf,
     installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
   };
 })();
