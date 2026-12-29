@@ -12,7 +12,7 @@ window.KZ = (() => {
   let selbst = false;
   /* Jeder Haushalt hat seinen eigenen Bereich. „unser“ ist der erste, für die Adressen in den Firebase-Regeln */
   let HAUS = null; const basis = () => ['haushalte', HAUS || 'unser'], zufall = () => [...crypto.getRandomValues(new Uint8Array(22))].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32] || 'a').join('');
-  const HART = 900e6, MEIN = 400e6, GAST = 50e6;
+  const HART = 900e6, MEIN = 100e6, GAST = 100e6;   // Bilder: alle Haushalte zusammen, unserer, eingeladene
 
   /* ---------- Anmeldeseite ---------- */
   const box = document.createElement('div');
@@ -246,7 +246,7 @@ window.KZ = (() => {
   /* Datei speichern und im selben Schritt mitzählen. Ist die Grenze erreicht, wird nichts gespeichert */
   const mitZaehlen = (ziel, daten) => fs.runTransaction(store, async t => {
     const s = await t.get(zettel()), x = s.exists() ? s.data() : { name: 'Unser Haushalt', limit: MEIN, belegt: 0, t: Date.now() };
-    if (x.belegt + daten.g > x.limit) throw { code: 'voll' };
+    if (x.belegt + daten.g > Math.min(x.limit, MEIN)) throw { code: 'voll' };
     if (s.exists()) t.update(zettel(), { belegt: x.belegt + daten.g }); else t.set(zettel(), { ...x, belegt: daten.g });
     t.set(ziel, daten);
   });
@@ -290,7 +290,7 @@ window.KZ = (() => {
     let y = { n: 0, g: 0 }; try { y = (await fs.getAggregateFromServer(fs.collection(store, ...basis(), 'geteilt'), { n: fs.count(), g: fs.sum('g') })).data() } catch { }
     let limit = HAUS === 'unser' ? MEIN : GAST; let bg = 0; for (const m of rezepte.values()) for (const r of m.values()) if (r.bh === HAUS) bg += r.bg || 0; const g = x.g + (y.g || 0) + bg;
     /* Zählstelle berichtigen, falls Bilder gelöscht wurden oder früher nicht mitgezählt waren */
-    try { const s = await fs.getDocFromServer(zettel()); if (s.exists()) { const z = s.data(); limit = z.limit; lsSetz('kz-hname', z.name || ''); if (z.belegt !== g && buecherDa) await fs.updateDoc(zettel(), { belegt: g }) } } catch { }
+    try { const s = await fs.getDocFromServer(zettel()); if (s.exists()) { const z = s.data(); limit = Math.min(z.limit, MEIN); lsSetz('kz-hname', z.name || ''); if (z.belegt !== g && buecherDa) await fs.updateDoc(zettel(), { belegt: g }) } } catch { }
     return { n: x.n, g, limit, teil: y.n || 0, buch: bg };
   }
   /* Bilder löschen, die in keinem Rezept mehr stehen. Neuere als eine Woche bleiben, sie könnten noch unterwegs sein */
@@ -309,7 +309,11 @@ window.KZ = (() => {
     stand: netz(async () => {
       const n = await holeNutzer(); if (altRegeln) return { alt: true };
       const [s, z] = await Promise.all([fs.getDocFromServer(zettel()), fs.getDocs(fs.collection(store, ...basis(), 'zugang'))]); let chef = false;
-      try { await fs.getDocs(fs.query(fs.collection(store, 'haushalte'), fs.limit(1))); chef = true } catch { }
+      try {
+        const l = await fs.getDocs(fs.collection(store, 'haushalte')); chef = true;
+        // Ältere Haushalte hatten eine höhere Grenze
+        for (const d of l.docs) if (d.data().limit > MEIN) await fs.updateDoc(d0('haushalte', d.id), { limit: MEIN });
+      } catch { }
       const name = s.data()?.name || 'Unser Haushalt'; lsSetz('kz-hname', name);
       return { name, chef, weg: chef || HAUS === 'unser' || s.data()?.inhaber === user.uid, ich: user.uid, personen: z.docs.map(d => ({ id: d.id, name: d.data().name, mail: d.data().mail, t: d.data().t })), alle: Object.entries(n?.alle || {}).filter(([k]) => k !== HAUS) };
     }),
@@ -320,7 +324,7 @@ window.KZ = (() => {
       await fs.setDoc(d0('einladungen', c), { art, von: user.uid, vonName: (user.displayName || '').split(' ')[0], name, genutzt: '', bis: Date.now() + 12096e5, ...(art === 'neu' ? { limit: GAST } : { haus: h }) });
       return adresse('e=' + c);
     }),
-    alle: netz(async () => ({ ...await zusage(), hart: HART, gast: GAST })), zurueck: netz(c => fs.deleteDoc(d0('einladungen', c))),
+    alle: netz(async () => ({ ...await zusage(), hart: HART, max: MEIN })), zurueck: netz(c => fs.deleteDoc(d0('einladungen', c))),
     umbenennen: netz(async n => { await fs.updateDoc(zettel(), { name: n }); await fs.setDoc(d0('nutzer', user.uid), { haus: HAUS, alle: { [HAUS]: n } }, { merge: true }); lsSetz('kz-hname', n) }),
     grenze: netz((h, n) => fs.updateDoc(d0('haushalte', h), { limit: n })),
     entfernen: netz(id => fs.deleteDoc(d0('haushalte', HAUS, 'zugang', id))),

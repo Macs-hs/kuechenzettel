@@ -77,7 +77,7 @@ service cloud.firestore {
       allow list: if chef();
       allow create: if chef() && c.size() >= 20 && neu().von == ich() && neu().genutzt == ''
         && neu().bis <= jetzt() + 1300000000
-        && ((neu().art == 'neu' && neu().limit <= 400000000)
+        && ((neu().art == 'neu' && neu().limit <= 100000000)
           || (neu().art == 'haushalt' && neu().haus is string));
       allow update: if da() && resource.data.genutzt == '' && resource.data.bis > jetzt()
         && neu().genutzt == ich()
@@ -89,12 +89,12 @@ service cloud.firestore {
     match /haushalte/{h} {
       allow get: if chef() || drin(h);
       allow list: if chef();
-      allow create: if (h == 'unser' && wir() && neu().limit <= 400000000)
+      allow create: if (h == 'unser' && wir() && neu().limit <= 100000000)
         || (da() && h != 'unser' && h.size() >= 20 && gueltig(neu().code)
           && einladung(neu().code).art == 'neu' && danach(neu().code).haus == h
           && neu().limit == einladung(neu().code).limit && neu().belegt == 0 && neu().inhaber == ich());
       allow update: if (drin(h) && neu().diff(resource.data).affectedKeys().hasOnly(['name', 'belegt', 't']))
-        || (chef() && neu().diff(resource.data).affectedKeys().hasOnly(['limit']) && neu().limit <= 400000000);
+        || (chef() && neu().diff(resource.data).affectedKeys().hasOnly(['limit']) && neu().limit <= 100000000);
 
       // Wer dazugehört. Beitreten geht mit einer gültigen Einladung oder, wenn man schon einen Haushalt hat,
       // über ein gemeinsames Rezeptbuch, das diesen Haushalt anbietet (Zusammenziehen)
