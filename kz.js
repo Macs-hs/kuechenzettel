@@ -450,6 +450,8 @@ window.KZ = (() => {
   return {
     use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
     holen: window.KZ_HOLER ? holen : null, platz, raeumen, haus, buch, melden, bild, bildW, abmelden, wer: () => user?.email || '', verlauf,
+    /* iPhone und iPad im Browser: Dort gibt es keinen Knopf zum Installieren, nur den Weg über „Teilen“ */
+    apfel: (/iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches,
     installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
   };
 })();
