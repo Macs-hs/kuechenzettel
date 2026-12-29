@@ -1,12 +1,98 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Nur diese beiden Google-Konten dürfen lesen und schreiben.
+    // Nur diese beiden Adressen anpassen, kleingeschrieben.
     // Die echten Adressen nur in der Firebase-Konsole eintragen, nicht hier: Diese Datei ist öffentlich.
-    match /haushalte/unser/{alles=**} {
-      allow read, write: if request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in ['ADRESSE-1@gmail.com', 'ADRESSE-2@gmail.com'];
+    function chef() { return da() && request.auth.token.email == 'ADRESSE-1@gmail.com'; }      // darf als Einziger einladen
+    function partner() { return da() && request.auth.token.email == 'ADRESSE-2@gmail.com'; }   // gehört zum ersten Haushalt
+
+    // Ab hier nichts ändern
+    function wir() { return chef() || partner(); }
+    function da() { return request.auth != null && request.auth.token.email_verified == true; }
+    function ich() { return request.auth.uid; }
+    function jetzt() { return request.time.toMillis(); }
+    function neu() { return request.resource.data; }
+
+    // Gehört das Konto zu diesem Haushalt?
+    function drin(h) {
+      return (h == 'unser' && wir())
+        || (da() && exists(/databases/$(database)/documents/haushalte/$(h)/zugang/$(ich())));
+    }
+
+    // Einladung c: noch gültig, noch nicht benutzt und in diesem Schritt von mir eingelöst
+    function einladung(c) { return get(/databases/$(database)/documents/einladungen/$(c)).data; }
+    function danach(c) { return getAfter(/databases/$(database)/documents/einladungen/$(c)).data; }
+    function gueltig(c) {
+      return einladung(c).genutzt == '' && einladung(c).bis > jetzt() && danach(c).genutzt == ich();
+    }
+
+    // Speichergrenze: Das Bild muss mitgezählt werden, und die Summe darf die Grenze nicht überschreiten
+    function haus(h) { return get(/databases/$(database)/documents/haushalte/$(h)).data; }
+    function hausDanach(h) { return getAfter(/databases/$(database)/documents/haushalte/$(h)).data; }
+    function passt(h) {
+      return neu().b is bytes && neu().b.size() <= 1000000 && neu().g == neu().b.size()
+        && hausDanach(h).belegt >= haus(h).belegt + neu().g
+        && hausDanach(h).belegt <= haus(h).limit;
+    }
+
+    // Merkt sich, in welchem Haushalt ein Konto gerade ist
+    match /nutzer/{uid} {
+      allow read, write: if da() && uid == ich();
+    }
+
+    match /einladungen/{c} {
+      allow get: if da();
+      allow list: if chef();
+      allow create: if chef() && c.size() >= 20 && neu().von == ich() && neu().genutzt == ''
+        && neu().bis <= jetzt() + 1300000000
+        && ((neu().art == 'neu' && neu().limit <= 400000000)
+          || (neu().art == 'haushalt' && neu().haus is string));
+      allow update: if da() && resource.data.genutzt == '' && resource.data.bis > jetzt()
+        && neu().genutzt == ich()
+        && neu().diff(resource.data).affectedKeys().hasOnly(['genutzt', 'haus'])
+        && (resource.data.art == 'neu' || neu().haus == resource.data.haus);
+      allow delete: if chef();
+    }
+
+    match /haushalte/{h} {
+      allow get: if chef() || drin(h);
+      allow list: if chef();
+      allow create: if (h == 'unser' && wir() && neu().limit <= 400000000)
+        || (da() && h != 'unser' && h.size() >= 20 && gueltig(neu().code)
+          && einladung(neu().code).art == 'neu' && danach(neu().code).haus == h
+          && neu().limit == einladung(neu().code).limit && neu().belegt == 0 && neu().inhaber == ich());
+      allow update: if (drin(h) && neu().diff(resource.data).affectedKeys().hasOnly(['name', 'belegt', 't']))
+        || (chef() && neu().diff(resource.data).affectedKeys().hasOnly(['limit']) && neu().limit <= 400000000);
+
+      // Wer dazugehört. Beitreten geht nur mit einer gültigen Einladung
+      match /zugang/{uid} {
+        allow get: if (da() && uid == ich()) || drin(h);
+        allow list: if drin(h);
+        allow create: if da() && uid == ich() && ((h == 'unser' && wir())
+          || (gueltig(neu().code) && danach(neu().code).haus == h
+            && (einladung(neu().code).art == 'haushalt'
+              || !exists(/databases/$(database)/documents/haushalte/$(h)))));
+        allow delete: if (da() && uid == ich()) || chef() || (h == 'unser' && wir())
+          || (h != 'unser' && drin(h) && haus(h).inhaber == ich());
+      }
+
+      match /bilder/{id} {
+        allow read, delete: if drin(h);
+        allow create: if drin(h) && passt(h);
+        allow update: if drin(h) && neu().diff(resource.data).affectedKeys().hasOnly(['g']);
+      }
+
+      // Geteilte Rezepte: Wer den Link hat und angemeldet ist, darf genau dieses eine Rezept lesen
+      match /geteilt/{id} {
+        allow get: if (da() && resource.data.bis > jetzt()) || drin(h);
+        allow list, delete: if drin(h);
+        allow create: if drin(h) && id.size() >= 20 && ((!('b' in neu()) && neu().g == 0) || passt(h));
+      }
+
+      // Listen, Rezepte, Menüs und alles andere
+      match /{sammlung}/{id} {
+        allow read, write: if drin(h) && !(sammlung in ['zugang', 'bilder', 'geteilt']);
+      }
     }
   }
 }

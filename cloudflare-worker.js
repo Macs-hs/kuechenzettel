@@ -4,11 +4,11 @@
       Dafür braucht der Dienst eine D1-Datenbank mit der Bindung DB und einen Cron-Auslöser: * * * * *
       Gespeichert werden nur die Uhrzeit und die Weck-Adresse des Geräts, keine Namen von Timern.
    Läuft bei Cloudflare. Hier steht nichts Geheimes.
-   Nutzen kann ihn nur, wer in den Firebase-Regeln freigeschaltet ist: Der Dienst fragt mit der
+   Nutzen kann ihn nur, wer zu einem Haushalt gehört: Der Dienst fragt mit der
    Anmeldung der App bei Firebase nach, ob dieses Konto die Daten lesen darf. */
 const PROJEKT = 'kuechenzettel-28d64';
 const SEITE = 'https://macs-hs.github.io';
-const PRUEFEN = `https://firestore.googleapis.com/v1/projects/${PROJEKT}/databases/(default)/documents/haushalte/unser/settings/config`;
+const PRUEFEN = h => `https://firestore.googleapis.com/v1/projects/${PROJEKT}/databases/(default)/documents/haushalte/${h}/settings/config`;
 const KOPF = {
   'Access-Control-Allow-Origin': SEITE, 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Expose-Headers': 'X-Adresse', 'Access-Control-Max-Age': '86400', 'Vary': 'Origin',
@@ -85,12 +85,13 @@ export default {
     if (anfrage.method === 'OPTIONS') return new Response(null, { status: 204, headers: KOPF });
     if (anfrage.method !== 'GET' && anfrage.method !== 'POST') return nein(405, 'methode');
     const hier = new URL(anfrage.url), text = hier.searchParams.get('u'), timer = anfrage.method === 'POST' || hier.searchParams.has('timer');
-    if (!text && !timer) return nein(400, 'bereit', { hinweis: 'Der Dienst läuft, Fassung 2.', datenbank: env?.DB ? 'verbunden' : 'fehlt' });
+    if (!text && !timer) return nein(400, 'bereit', { hinweis: 'Der Dienst läuft, Fassung 3.', datenbank: env?.DB ? 'verbunden' : 'fehlt' });
 
     const pass = anfrage.headers.get('Authorization') || '';
     if (!/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(pass)) return nein(401, 'konto');
+    const haus = hier.searchParams.get('h') || 'unser'; if (!/^[\w-]{3,40}$/.test(haus)) return nein(400, 'adresse');
     let p;
-    try { p = await fetch(PRUEFEN, { headers: { Authorization: pass } }) } catch { return nein(502, 'pruefung') }
+    try { p = await fetch(PRUEFEN(haus), { headers: { Authorization: pass } }) } catch { return nein(502, 'pruefung') }
     /* 200: darf lesen. 404: darf lesen, der Eintrag fehlt nur. Alles andere: kein Zugriff */
     if (p.status === 401 || p.status === 403) return nein(403, 'konto');
     if (p.status !== 200 && p.status !== 404) return nein(502, 'pruefung');

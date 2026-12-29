@@ -1,6 +1,6 @@
 /* Verbindung zu Firebase: Anmeldung, Daten und Bilder. Die App selbst steht in index.html. */
 window.KZ = (() => {
-  const FB = 'https://www.gstatic.com/firebasejs/13.5.1/', BASE = ['haushalte', 'unser'], BILDER = 'kz-bilder';
+  const FB = 'https://www.gstatic.com/firebasejs/13.5.1/', BILDER = 'kz-bilder';
   const LEER = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
   let fs, au, store, auth, user = null, fertig, install = null;
   const da = new Promise(r => fertig = r);
@@ -10,17 +10,29 @@ window.KZ = (() => {
   const lsHol = k => { try { return localStorage.getItem(k) } catch { return null } }, lsSetz = (k, v) => { try { localStorage.setItem(k, v) } catch { } };
   const verlauf = () => { try { return JSON.parse(lsHol('kz-verlauf')) || [] } catch { return [] } }, notiz = t => lsSetz('kz-verlauf', JSON.stringify([...verlauf(), [Date.now(), t]].slice(-15)));
   let selbst = false;
+  /* Jeder Haushalt hat seinen eigenen Bereich. „unser“ ist der erste, für die Adressen in den Firebase-Regeln */
+  let HAUS = null; const basis = () => ['haushalte', HAUS || 'unser'], zufall = () => [...crypto.getRandomValues(new Uint8Array(22))].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32] || 'a').join('');
+  const HART = 900e6, MEIN = 400e6, GAST = 50e6;
 
   /* ---------- Anmeldeseite ---------- */
   const box = document.createElement('div');
   box.id = 'kz-tor';
-  box.innerHTML = `<style>#kz-tor{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;background:var(--bg);text-align:center;overflow:auto}#kz-tor[hidden]{display:none}#kz-tor>div{display:grid;gap:16px;justify-items:center;max-width:360px}#kz-tor img{width:112px;height:112px;border-radius:28px;box-shadow:var(--clay)}#kz-tor h1{font-size:32px}#kz-tor button{min-height:52px;padding:10px 26px;border-radius:26px;background:var(--redfill);color:#fff;font-weight:800;box-shadow:var(--clay)}#kz-tor button:disabled{opacity:.6}</style><div><img src="icon-192.png" alt=""><h1>Küchenzettel</h1><p id="kz-t" role="status"></p><button type="button" id="kz-b" hidden>Mit Google anmelden</button></div>`;
+  box.innerHTML = `<style>#kz-tor{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;background:var(--bg);text-align:center;overflow:auto}#kz-tor[hidden]{display:none}#kz-tor>div{display:grid;gap:16px;justify-items:center;max-width:360px}#kz-tor img{width:112px;height:112px;border-radius:28px;box-shadow:var(--clay)}#kz-tor h1{font-size:32px}#kz-tor button{min-height:52px;padding:10px 26px;border-radius:26px;background:var(--redfill);color:#fff;font-weight:800;box-shadow:var(--clay)}#kz-tor button:disabled{opacity:.6}#kz-tor #kz-n{background:none;color:var(--teal);box-shadow:none;min-height:44px}#kz-tor input{width:100%;text-align:center}#kz-tor [hidden]{display:none}</style><div><img src="icon-192.png" alt=""><h1>Küchenzettel</h1><p id="kz-t" role="status"></p><input id="kz-f" maxlength="300" autocomplete="off" hidden><button type="button" id="kz-b" hidden>Mit Google anmelden</button><button type="button" id="kz-n" hidden></button></div>`;
   const el = id => box.querySelector('#' + id);
   function tor(text, knopf) {
     if (!box.isConnected) document.body.append(box);
     document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    el('kz-f').hidden = el('kz-n').hidden = true; el('kz-b').disabled = false; el('kz-b').onclick = anmelden;
     box.hidden = !text; el('kz-t').textContent = text || ''; el('kz-b').hidden = !knopf; el('kz-b').textContent = knopf || '';
   }
+  /* Frage auf derselben Seite, wahlweise mit Eingabefeld. Ergibt { ja, wert } */
+  const wahl = (text, { feld, wert = '', ja, nein }) => new Promise(r => {
+    tor(text, ja); const f = el('kz-f'), n = el('kz-n');
+    if (feld) { f.hidden = false; f.value = wert; f.placeholder = feld; f.setAttribute('aria-label', feld) }
+    if (nein) { n.hidden = false; n.textContent = nein }
+    el('kz-b').onclick = () => { if (feld && !f.value.trim()) return f.focus(); el('kz-b').disabled = true; r({ ja: true, wert: f.value.trim() }) };
+    f.onkeydown = e => { if (e.key === 'Enter') el('kz-b').click() }; n.onclick = () => r({ ja: false, wert: f.value.trim() });
+  });
   async function anmelden() {
     const b = el('kz-b'), anderes = !!user, mail = lsHol('kz-mail'); b.disabled = true;
     try {
@@ -36,7 +48,11 @@ window.KZ = (() => {
       if (!c.includes('cancelled-popup')) tor(c.includes('popup-closed') ? 'Die Anmeldung ist nicht angekommen: Das Google-Fenster ging zu, bevor sie fertig war. Tippe noch einmal und warte, bis es sich von selbst schließt.' : c.includes('popup-blocked') ? 'Dein Browser hat das Anmeldefenster blockiert. Erlaube es und versuche es noch einmal.' : c.includes('network') ? 'Keine Verbindung. Prüfe dein Netz und versuche es noch einmal.' : c.includes('unauthorized-domain') ? 'Diese Adresse ist in Firebase noch nicht freigegeben.' : 'Die Anmeldung hat nicht geklappt. Versuche es noch einmal.', 'Mit Google anmelden');
     } finally { b.disabled = false }
   }
-  el('kz-b').onclick = anmelden;
+ 
+  /* ---------- Links: ?e=… lädt ein, ?r=Haushalt.Code ist ein geteiltes Rezept. Merken, bis die Anmeldung durch ist ---------- */
+  const linkAus = t => { const e = /[?&]e=([\w-]{20,40})/.exec(t)?.[1], r = /[?&]r=([\w-]{3,40}\.[\w-]{20,40})/.exec(t)?.[1]; return e || r ? { e, r, t: Date.now() } : null };
+  { const l = linkAus(location.search); if (l) { lsSetz('kz-link', JSON.stringify(l)); history.replaceState(null, '', location.pathname) } }
+  const link = () => { try { const l = JSON.parse(lsHol('kz-link')); return l && Date.now() - l.t < 864e5 ? l : null } catch { return null } }, linkWeg = () => { try { localStorage.removeItem('kz-link') } catch { } };
 
   /* ---------- Start ---------- */
   async function laden() {
@@ -51,41 +67,113 @@ window.KZ = (() => {
     const A = app.initializeApp(window.KZ_CONFIG);
     store = fs.initializeFirestore(A, { ignoreUndefinedProperties: true });
     auth = au.getAuth(A); auth.languageCode = 'de';
-    au.onAuthStateChanged(auth, u => {
+    au.onAuthStateChanged(auth, async u => {
       const vorher = user; user = u;
       if (!u) {
         if (!selbst) notiz(vorher ? 'Anmeldung von Firebase beendet' : lsHol('kz-mail') ? 'Geöffnet, Anmeldung war weg' : 'Geöffnet, Speicher war leer');
-        if (!vorher) tor('Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return
+        if (!vorher) tor(link()?.e ? 'Du bist zum Küchenzettel eingeladen. Melde dich zuerst mit deinem Google-Konto an.' : link()?.r ? 'Jemand hat ein Rezept mit dir geteilt. Melde dich an, um es zu öffnen.' : 'Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return
       }
       if (!angemeldet) { angemeldet = true; notiz(torOffen() ? 'Angemeldet' : 'Geöffnet, noch angemeldet') }
       if (vorher && vorher.uid !== u.uid) return location.reload();
       if (gesperrt) return location.reload();
-      tor(''); fertig();
+      if (laeuftAn) return; laeuftAn = true;
+      await ankommen(); tor(''); fertig(); nachher();
     });
   }
-  let gesperrt = false, angemeldet = false; const torOffen = () => box.isConnected && !box.hidden;
-  const zu = () => { if (gesperrt) return; gesperrt = true; notiz('Nicht freigeschaltet: ' + (user?.email || 'unbekannt')); tor(`${user?.email || 'Dieses Konto'} ist nicht freigeschaltet. Prüfe, ob es das richtige Konto ist.`, 'Anderes Konto wählen') };
+  let gesperrt = false, angemeldet = false, laeuftAn = false; const torOffen = () => box.isConnected && !box.hidden;
+  const zu = () => { if (gesperrt) return; gesperrt = true; try { localStorage.removeItem('kz-haus') } catch { } notiz('Nicht freigeschaltet: ' + (user?.email || 'unbekannt')); if (HAUS !== 'unser') { leeren(); return location.reload() } tor(`${user?.email || 'Dieses Konto'} ist nicht freigeschaltet. Prüfe, ob es das richtige Konto ist.`, 'Anderes Konto wählen') };
   /* Firebase lehnt gelegentlich ab, obwohl das Konto stimmt (Anmeldung noch nicht überall angekommen, Ausweis abgelaufen).
      Darum erst mit frischem Ausweis nachfragen, bevor jemand ausgesperrt wird. true: darf, false: darf nicht, null: unklar */
   let frage = null;
-  const darf = () => frage ||= (async () => {
-    for (let n = 0; n < 4; n++) {
+  const darf = (male = 4) => frage ||= (async () => {
+    for (let n = 0; n < male; n++) {
       if (!user) return null;
       try { await user.getIdToken(true); await fs.getDocFromServer(pfad('settings/config')); if (n) notiz('Zugriff erst beim ' + (n + 1) + '. Versuch'); return true }
       catch (e) { if (e?.code !== 'permission-denied') return null }
-      await new Promise(r => setTimeout(r, 1000 * (n + 1)));
+      if (n < male - 1) await new Promise(r => setTimeout(r, 1000 * (n + 1)));
     }
     return user ? false : null;
   })().finally(() => setTimeout(() => frage = null, 500));
+
+  /* ---------- Haushalt finden, Einladungen annehmen ---------- */
+  const NEIN = e => e?.code === 'permission-denied', pause = ms => new Promise(r => setTimeout(r, ms)), d0 = (...p) => fs.doc(store, ...p);
+  let altRegeln = false;
+  async function holeNutzer() {
+    for (let n = 0; ; n++) try { const s = await fs.getDocFromServer(d0('nutzer', user.uid)); altRegeln = false; return s.exists() ? s.data() : null }
+    catch (e) { if (!NEIN(e)) throw e; if (n > 1) { altRegeln = true; return null } await pause(700); try { await user.getIdToken(true) } catch { } }
+  }
+  const setzeHaus = h => { HAUS = h; lsSetz('kz-haus', h) };
+  /* true: Haushalt steht fest, false: gehört zu keinem */
+  async function finden() {
+    const h = lsHol('kz-haus'); if (h) { HAUS = h; return true }
+    /* Geräte aus der Zeit vor den Haushalten: sofort weiter mit „unser“ */
+    if (!lsHol('kz-v2')) { lsSetz('kz-v2', '1'); if (lsHol('ek-stand')) { setzeHaus('unser'); return true } }
+    tor('Einen Moment …');
+    for (let n = 0; ; n++) {
+      try { const s = await holeNutzer(); if (s?.haus && s.haus !== 'unser' && (await fs.getDocFromServer(d0('haushalte', s.haus, 'zugang', user.uid))).exists()) { setzeHaus(s.haus); return true } HAUS = 'unser'; const j = await darf(link()?.e ? 1 : 4); if (j) { setzeHaus('unser'); return true } if (j === false) { HAUS = null; return false } } catch { }
+      if (n) tor(navigator.onLine ? 'Die Verbindung zu Firebase klappt gerade nicht. Ich versuche es weiter …' : 'Zum ersten Öffnen brauchst du Internet.'); await pause(3000);
+    }
+  }
+  const FEHLT = { weg: 'Diese Einladung gibt es nicht mehr.', benutzt: 'Diese Einladung wurde schon benutzt. Lass dir eine neue schicken.', alt: 'Diese Einladung ist abgelaufen. Lass dir eine neue schicken.' };
+  /* Einladung c. drin: gehört schon zu einem Haushalt */
+  async function einloesen(c, drin) {
+    let s; try { s = await fs.getDocFromServer(d0('einladungen', c)) } catch (e) { if (!NEIN(e)) return await wahl('Dafür brauchst du Internet. Öffne den Link später noch einmal.', { ja: 'Weiter' }), drin; altRegeln = true }
+    const x = s?.exists() ? s.data() : null; linkWeg();
+    const f = !x ? 'weg' : x.genutzt ? 'benutzt' : x.bis < Date.now() ? 'alt' : '';
+    if (x?.genutzt === user.uid && drin) return true;
+    if (f) { if (drin) await wahl(FEHLT[f], { ja: 'Weiter' }); else meldung = FEHLT[f]; return drin }
+    if (x.art === 'neu' && drin) { await wahl('Du hast schon einen Haushalt. Diese Einladung ist für jemand anderen, sie bleibt gültig.', { ja: 'Weiter' }); return true }
+    if (x.art === 'haushalt' && x.haus === HAUS) { await wahl('Du gehörst schon zu diesem Haushalt.', { ja: 'Weiter' }); return true }
+    if (drin && offen()) { await wahl('Es gibt noch Änderungen, die nicht übertragen sind. Öffne den Link danach noch einmal.', { ja: 'Weiter' }); return true }
+    const vor = (user.displayName || '').split(' ')[0], a = x.art === 'neu'
+      ? await wahl('Willkommen! Du bekommst eigene Listen und Rezepte. Wie soll dein Haushalt heißen?', { feld: 'Name des Haushalts', wert: vor ? 'Haushalt ' + vor : '', ja: 'Loslegen', nein: drin ? '' : 'Anderes Konto' })
+      : await wahl(`${x.vonName || 'Jemand'} lädt dich in den Haushalt „${x.name || 'Küchenzettel'}“ ein. Ihr seht und ändert dann dieselben Listen und Rezepte.${drin ? ' Dein jetziger Haushalt bleibt bestehen, du kannst unter „Mehr“ zurückwechseln.' : ''}`, { ja: 'Beitreten', nein: drin ? 'Nicht beitreten' : 'Anderes Konto' });
+    if (!a.ja) { if (!drin) { lsSetz('kz-link', JSON.stringify({ e: c, t: Date.now() })); await anderes() } return drin }
+    const h = x.art === 'neu' ? zufall() : x.haus, name = x.art === 'neu' ? a.wert.slice(0, 60) : x.name || '', b = fs.writeBatch(store);
+    b.update(d0('einladungen', c), { genutzt: user.uid, haus: h });
+    if (x.art === 'neu') b.set(d0('haushalte', h), { name, inhaber: user.uid, code: c, limit: x.limit, belegt: 0, t: Date.now() });
+    b.set(d0('haushalte', h, 'zugang', user.uid), { name: user.displayName || user.email, mail: user.email || '', code: c, t: Date.now() });
+    b.set(d0('nutzer', user.uid), { haus: h, alle: { ...(drin ? { [HAUS]: lsHol('kz-hname') || 'Unser Haushalt' } : {}), [h]: name } }, { merge: true });
+    try { await b.commit() } catch (e) { console.warn('Einladung', e); lsSetz('kz-link', JSON.stringify({ e: c, t: Date.now() })); const t = 'Das Beitreten hat nicht geklappt. Prüfe dein Netz und versuche es noch einmal.'; if (!(await wahl(t, { ja: 'Noch einmal', nein: 'Abbrechen' })).ja) { linkWeg(); return drin } return einloesen(c, drin) }
+    lsSetz('kz-tour', '1'); notiz('Haushalt beigetreten: ' + name); lsSetz('kz-hname', name); setzeHaus(h);
+    if (drin) { leeren(); location.reload(); await new Promise(() => { }) }
+    return true;
+  }
+  const offen = () => { try { return Object.keys(JSON.parse(lsHol('ek-offen')) || {}).length } catch { return 0 } };
+  /* Was dieses Gerät vom bisherigen Haushalt gemerkt hat */
+  const leeren = () => { try { for (const k of Object.keys(localStorage)) if (/^ek-(stand|offen|cook|entwurf|auf|such|list|platz)$/.test(k)) localStorage.removeItem(k) } catch { } };
+  const anderes = async () => { selbst = true; await au.signOut(auth); location.reload(); await new Promise(() => { }) };
+  let meldung = '';
+  async function ankommen() {
+    let da = await finden(); const l = link();
+    if (l?.e) { if (navigator.onLine) da = await einloesen(l.e, da) }
+    while (!da) {
+      const a = await wahl((meldung ? meldung + ' ' : '') + `Du bist als ${user.email} angemeldet, gehörst aber noch zu keinem Haushalt. Öffne deinen Einladungslink oder füge ihn hier ein.`, { feld: 'Einladungslink', ja: 'Weiter', nein: 'Anderes Konto' }); meldung = '';
+      if (!a.ja) await anderes();
+      const c = linkAus(a.wert)?.e || (/^[\w-]{20,40}$/.test(a.wert) ? a.wert : ''); if (c) da = await einloesen(c, false); else meldung = 'Das ist kein Einladungslink.';
+    }
+  }
+  /* Nach dem Start in Ruhe: Zählstelle anlegen, sich eintragen, abgelaufene geteilte Rezepte löschen */
+  const zettel = () => d0('haushalte', HAUS);
+  async function nachher() {
+    try {
+      await pause(4000); if (!navigator.onLine) return;
+      if (HAUS === 'unser') {
+        if (!(await fs.getDocFromServer(zettel())).exists()) { await fs.setDoc(zettel(), { name: 'Unser Haushalt', limit: MEIN, belegt: 0, t: Date.now() }); lsSetz('kz-fegen', '0') }
+        const z = d0('haushalte', HAUS, 'zugang', user.uid); if (!(await fs.getDocFromServer(z)).exists()) await fs.setDoc(z, { name: user.displayName || user.email, mail: user.email || '', t: Date.now() });
+      }
+      if (Date.now() - +(lsHol('kz-fegen') || 0) > 864e5) { await platz(); lsSetz('kz-fegen', String(Date.now())); for (const d of (await fs.getDocs(fs.query(fs.collection(store, ...basis(), 'geteilt'), fs.where('bis', '<', Date.now())))).docs) await fs.deleteDoc(d.ref) }
+    } catch (e) { console.warn('Haushalt', e?.code || e) }
+  }
   document.body.append(box); box.hidden = true; start();
 
   /* ---------- Daten: gleiche Form wie in der Claude-Version ---------- */
-  const pfad = p => fs.doc(store, ...BASE, ...p.split('/'));
+  const pfad = p => fs.doc(store, ...basis(), ...p.split('/'));
   const schreib = f => async (...a) => { if (!navigator.onLine) throw { code: 'unavailable' }; try { return await f(...a) } catch (e) { throw fehler(e) } };
   const ref = p => ({ set: schreib(d => fs.setDoc(pfad(p), d)), update: schreib(d => fs.updateDoc(pfad(p), d)), delete: schreib(() => fs.deleteDoc(pfad(p))) });
   const abfrage = (c, t = []) => ({
     orderBy: (k, r) => abfrage(c, [...t, fs.orderBy(k, r)]), limit: n => abfrage(c, [...t, fs.limit(n)]),
-    onSnapshot: (ok, no) => { let ab = null, aus = false, mal = 0; const los = () => { if (!aus) ab = fs.onSnapshot(fs.query(fs.collection(store, ...BASE, c), ...t), { includeMetadataChanges: true },
+    onSnapshot: (ok, no) => { let ab = null, aus = false, mal = 0; const los = () => { if (!aus) ab = fs.onSnapshot(fs.query(fs.collection(store, ...basis(), c), ...t), { includeMetadataChanges: true },
       s => { if (!s.metadata.fromCache) { mal = 0; if (user && lsHol('kz-mail') !== user.email) lsSetz('kz-mail', user.email || '') } ok({ metadata: { fromCache: s.metadata.fromCache }, docs: s.docs.map(d => ({ id: d.id, data: () => d.data() })) }) },
       async e => {
         if (e?.code !== 'permission-denied') return no?.(fehler(e));
@@ -114,11 +202,19 @@ window.KZ = (() => {
     return laeuft.get(id);
   }
   const bild = id => url.get(id) || (bildW(id), LEER + '#' + id);
+  /* Datei speichern und im selben Schritt mitzählen. Ist die Grenze erreicht, wird nichts gespeichert */
+  const mitZaehlen = (ziel, daten) => fs.runTransaction(store, async t => {
+    const s = await t.get(zettel()), x = s.exists() ? s.data() : { name: 'Unser Haushalt', limit: MEIN, belegt: 0, t: Date.now() };
+    if (x.belegt + daten.g > x.limit) throw { code: 'voll' };
+    if (s.exists()) t.update(zettel(), { belegt: x.belegt + daten.g }); else t.set(zettel(), { ...x, belegt: daten.g });
+    t.set(ziel, daten);
+  });
+  const roh = async b => fs.Bytes.fromUint8Array(new Uint8Array(await b.arrayBuffer()));
   const assets = { upload: async b => {
     if (!navigator.onLine) throw { code: 'unavailable' };
     if (b.size > 1000000) throw { code: 'too_large' };
     const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    try { await Promise.race([fs.setDoc(pfad('bilder/' + id), { b: fs.Bytes.fromUint8Array(new Uint8Array(await b.arrayBuffer())), art: b.type || 'image/jpeg', g: b.size, t: Date.now() }), new Promise((_, n) => setTimeout(() => n({ code: 'unavailable' }), 45000))]) } catch (e) { throw fehler(e) }
+    try { await Promise.race([mitZaehlen(pfad('bilder/' + id), { b: await roh(b), art: b.type || 'image/jpeg', g: b.size, t: Date.now() }), new Promise((_, n) => setTimeout(() => n({ code: 'unavailable' }), 45000))]) } catch (e) { throw fehler(e) }
     url.set(id, URL.createObjectURL(b)); merke(id, b); return { id };
   } };
 
@@ -126,7 +222,7 @@ window.KZ = (() => {
   async function holen(adresse, signal) {
     if (!navigator.onLine) throw { code: 'offline' };
     await da; let a;
-    try { a = await fetch(window.KZ_HOLER.replace(/\/+$/, '') + '/?u=' + encodeURIComponent(adresse), { headers: { Authorization: 'Bearer ' + await user.getIdToken() }, signal }) } catch (e) { throw { code: signal?.aborted ? 'cancelled' : 'dienst' } }
+    try { a = await fetch(window.KZ_HOLER.replace(/\/+$/, '') + '/?h=' + HAUS + '&u=' + encodeURIComponent(adresse), { headers: { Authorization: 'Bearer ' + await user.getIdToken() }, signal }) } catch (e) { throw { code: signal?.aborted ? 'cancelled' : 'dienst' } }
     if (!a.ok) { let j = {}; try { j = await a.json() } catch { } throw { code: j.fehler || 'dienst', status: j.status } }
     return a;
   }
@@ -134,12 +230,60 @@ window.KZ = (() => {
   /* ---------- Belegter Speicher: Anzahl und Größe aller Bilder, von Firebase zusammengezählt ---------- */
   async function platz() {
     await da;
-    const c = fs.collection(store, ...BASE, 'bilder'), z = async () => { const [a, b] = await Promise.all([fs.getAggregateFromServer(c, { n: fs.count(), g: fs.sum('g') }), fs.getCountFromServer(fs.query(c, fs.where('g', '>', 0)))]); return { ...a.data(), mit: b.data().count } };
+    const c = fs.collection(store, ...basis(), 'bilder'), z = async () => { const [a, b] = await Promise.all([fs.getAggregateFromServer(c, { n: fs.count(), g: fs.sum('g') }), fs.getCountFromServer(fs.query(c, fs.where('g', '>', 0)))]); return { ...a.data(), mit: b.data().count } };
     let x = await z();
     /* Bilder aus der ersten Fassung kennen ihre Größe noch nicht: einmal nachtragen */
     if (x.mit < x.n) { for (const d of (await fs.getDocs(c)).docs) if (!(d.data().g > 0)) await fs.updateDoc(d.ref, { g: d.data().b.toUint8Array().length }); x = await z() }
-    return { n: x.n, g: x.g };
+    let y = { n: 0, g: 0 }; try { y = (await fs.getAggregateFromServer(fs.collection(store, ...basis(), 'geteilt'), { n: fs.count(), g: fs.sum('g') })).data() } catch { }
+    let limit = HAUS === 'unser' ? MEIN : GAST; const g = x.g + (y.g || 0);
+    /* Zählstelle berichtigen, falls Bilder gelöscht wurden oder früher nicht mitgezählt waren */
+    try { const s = await fs.getDocFromServer(zettel()); if (s.exists()) { const z = s.data(); limit = z.limit; lsSetz('kz-hname', z.name || ''); if (z.belegt !== g) await fs.updateDoc(zettel(), { belegt: g }) } } catch { }
+    return { n: x.n, g, limit, teil: y.n || 0 };
   }
+  /* Bilder löschen, die in keinem Rezept mehr stehen. Neuere als eine Woche bleiben, sie könnten noch unterwegs sein */
+  async function raeumen(benutzt) {
+    await da; let n = 0, g = 0;
+    for (const d of (await fs.getDocs(fs.collection(store, ...basis(), 'bilder'))).docs) if (!benutzt.has(d.id) && Date.now() - (d.data().t || 0) > 6048e5) { await fs.deleteDoc(d.ref); n++; g += d.data().g || 0 }
+    return { n, g };
+  }
+
+  /* ---------- Haushalte, Einladungen, geteilte Rezepte ---------- */
+  const adresse = q => location.origin + location.pathname.replace(/index\.html$/, '') + '?' + q;
+  const netz = f => async (...a) => { await da; if (!navigator.onLine) throw { code: 'offline' }; try { return await f(...a) } catch (e) { throw e?.code === 'voll' || e?.code === 'platz' ? e : { code: NEIN(e) ? 'regeln' : 'fehler', e } } };
+  const zusage = async () => { const h = (await fs.getDocs(fs.collection(store, 'haushalte'))).docs.map(d => ({ id: d.id, ...d.data() })), e = (await fs.getDocs(fs.collection(store, 'einladungen'))).docs.map(d => ({ id: d.id, ...d.data() })).filter(x => !x.genutzt && x.bis > Date.now()); return { h, e, summe: h.reduce((a, x) => a + (x.limit || 0), 0) + (h.some(x => x.id === 'unser') ? 0 : MEIN) + e.filter(x => x.art === 'neu').reduce((a, x) => a + (x.limit || 0), 0) } };
+  const haus = {
+    get id() { return HAUS },
+    stand: netz(async () => {
+      const n = await holeNutzer(); if (altRegeln) return { alt: true };
+      const [s, z] = await Promise.all([fs.getDocFromServer(zettel()), fs.getDocs(fs.collection(store, ...basis(), 'zugang'))]); let chef = false;
+      try { await fs.getDocs(fs.query(fs.collection(store, 'haushalte'), fs.limit(1))); chef = true } catch { }
+      const name = s.data()?.name || 'Unser Haushalt'; lsSetz('kz-hname', name);
+      return { name, chef, weg: chef || HAUS === 'unser' || s.data()?.inhaber === user.uid, ich: user.uid, personen: z.docs.map(d => ({ id: d.id, name: d.data().name, mail: d.data().mail, t: d.data().t })), alle: Object.entries(n?.alle || {}).filter(([k]) => k !== HAUS) };
+    }),
+    /* nur mit der ersten Adresse aus den Firebase-Regeln. art: „neu“ = eigener Haushalt, „haushalt“ = kommt zu h dazu */
+    einladen: netz(async (art, h = HAUS) => {
+      if (art === 'neu' && (await zusage()).summe + GAST > HART) throw { code: 'platz' };
+      const c = zufall(), name = (await fs.getDocFromServer(d0('haushalte', h))).data()?.name || '';
+      await fs.setDoc(d0('einladungen', c), { art, von: user.uid, vonName: (user.displayName || '').split(' ')[0], name, genutzt: '', bis: Date.now() + 12096e5, ...(art === 'neu' ? { limit: GAST } : { haus: h }) });
+      return adresse('e=' + c);
+    }),
+    alle: netz(async () => ({ ...await zusage(), hart: HART, gast: GAST })), zurueck: netz(c => fs.deleteDoc(d0('einladungen', c))),
+    umbenennen: netz(async n => { await fs.updateDoc(zettel(), { name: n }); await fs.setDoc(d0('nutzer', user.uid), { haus: HAUS, alle: { [HAUS]: n } }, { merge: true }); lsSetz('kz-hname', n) }),
+    grenze: netz((h, n) => fs.updateDoc(d0('haushalte', h), { limit: n })),
+    entfernen: netz(id => fs.deleteDoc(d0('haushalte', HAUS, 'zugang', id))),
+    wechseln: netz(async h => { if (offen()) throw { code: 'offen' }; await fs.setDoc(d0('nutzer', user.uid), { haus: h, alle: { [HAUS]: lsHol('kz-hname') || 'Unser Haushalt' } }, { merge: true }); setzeHaus(h); leeren(); location.reload() }),
+    teilen: netz(async (r, b) => {
+      const c = zufall(), d = { r: JSON.stringify(r), titel: r.title, von: (user.displayName || '').split(' ')[0], g: b ? b.size : 0, bis: Date.now() + 5184e6, t: Date.now() };
+      if (b) await mitZaehlen(pfad('geteilt/' + c), { ...d, b: await roh(b), art: b.type || 'image/jpeg' }); else await fs.setDoc(pfad('geteilt/' + c), d);
+      return adresse('r=' + HAUS + '.' + c);
+    }),
+    /* Rezept aus einem Link, der gerade geöffnet wurde. null: es gibt keinen */
+    geteilt: async () => {
+      const l = link()?.r; if (!l) return null; await da; if (!navigator.onLine) throw { code: 'offline' };
+      const [h, c] = l.split('.'); let s; try { s = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', c)) } catch (e) { if (!NEIN(e)) throw { code: 'offline' } } linkWeg();
+      if (!s?.exists()) throw { code: 'weg' }; const d = s.data(); return { r: JSON.parse(d.r), von: d.von || '', bild: d.b ? new Blob([d.b.toUint8Array()], { type: d.art }) : null };
+    }
+  };
 
   /* ---------- Timer-Benachrichtigung, auch bei ausgeschaltetem Bildschirm ---------- */
   const melden = (() => {
@@ -152,7 +296,7 @@ window.KZ = (() => {
     const aendere = f => kette = kette.then(async () => { const d = await lies(); await (await caches.open('kz-timer')).put(ZETTEL, new Response(JSON.stringify({ ...d, ...f(d) }))) }).catch(() => { });
     async function dienst(daten) {
       await da; if (!navigator.onLine) throw { code: 'offline' };
-      let a; try { a = await fetch(window.KZ_HOLER.replace(/\/+$/, '') + '/?timer=1', { headers: { Authorization: 'Bearer ' + await user.getIdToken(), ...(daten ? { 'Content-Type': 'application/json' } : {}) }, ...(daten ? { method: 'POST', body: JSON.stringify(daten), keepalive: true } : {}) }) } catch { throw { code: 'dienst' } }
+      let a; try { a = await fetch(window.KZ_HOLER.replace(/\/+$/, '') + '/?timer=1&h=' + HAUS, { headers: { Authorization: 'Bearer ' + await user.getIdToken(), ...(daten ? { 'Content-Type': 'application/json' } : {}) }, ...(daten ? { method: 'POST', body: JSON.stringify(daten), keepalive: true } : {}) }) } catch { throw { code: 'dienst' } }
       let j = {}; try { j = await a.json() } catch { }
       if (!a.ok) throw { code: j.fehler === 'bereit' || j.fehler === 'methode' ? 'alt' : j.fehler || 'dienst' };
       return j;
@@ -200,7 +344,7 @@ window.KZ = (() => {
   /* ---------- Abmelden, Installieren ---------- */
   async function abmelden() {
     selbst = true; notiz('Selbst abgemeldet'); await melden.aus(); await au.signOut(auth);
-    try { await caches.delete('kz-timer'); for (const k of Object.keys(localStorage)) if (k.startsWith('ek-')) localStorage.removeItem(k); await caches.delete(BILDER) } catch { }
+    try { await caches.delete('kz-timer'); for (const k of Object.keys(localStorage)) if (k.startsWith('ek-') || k === 'kz-haus' || k === 'kz-hname') localStorage.removeItem(k); await caches.delete(BILDER) } catch { }
     location.reload();
   }
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; dispatchEvent(new Event('kz-install')) });
@@ -209,7 +353,7 @@ window.KZ = (() => {
   try { navigator.storage?.persist?.() } catch { }
   return {
     use: async n => n === 'db' ? (await da, db) : n === 'assets' ? (await da, assets) : null,
-    holen: window.KZ_HOLER ? holen : null, platz, melden, bild, bildW, abmelden, wer: () => user?.email || '', verlauf,
+    holen: window.KZ_HOLER ? holen : null, platz, raeumen, haus, melden, bild, bildW, abmelden, wer: () => user?.email || '', verlauf,
     installierbar: () => !!install, installieren: async () => { const e = install; if (!e) return; install = null; e.prompt(); await e.userChoice; dispatchEvent(new Event('kz-install')) }
   };
 })();
