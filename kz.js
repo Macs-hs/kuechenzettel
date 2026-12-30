@@ -74,7 +74,7 @@ window.KZ = (() => {
       const vorher = user; user = u;
       if (!u) {
         if (!selbst) notiz(vorher ? 'Anmeldung von Firebase beendet' : lsHol('kz-mail') ? 'Geöffnet, Anmeldung war weg' : 'Geöffnet, Speicher war leer');
-        if (!vorher) tor(link()?.e ? 'Du bist zum Küchenzettel eingeladen. Melde dich zuerst mit deinem Google-Konto an.' : link()?.r ? 'Jemand hat ein Rezept mit dir geteilt. Melde dich an, um es zu öffnen.' : 'Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return
+        if (!vorher) tor(link()?.e ? 'Du bist zum Küchenzettel eingeladen. Melde dich zuerst mit deinem Google-Konto an.' : link()?.r ? 'Jemand hat ein Rezept oder Menü mit dir geteilt. Melde dich an, um es zu öffnen.' : 'Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return
       }
       if (!angemeldet) { angemeldet = true; notiz(torOffen() ? 'Angemeldet' : 'Geöffnet, noch angemeldet') }
       if (vorher && vorher.uid !== u.uid) return location.reload();
@@ -415,8 +415,8 @@ window.KZ = (() => {
       const [h, c] = l.split('.'); let s; try { s = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', c)) } catch (e) { if (!NEIN(e)) throw { code: 'offline' } } linkWeg();
       if (!s?.exists()) throw { code: 'weg' }; const lies = d => ({ r: JSON.parse(d.r), von: ruf(d.von), bild: d.b ? new Blob([d.b.toUint8Array()], { type: d.art }) : null }), x = lies(s.data()), m = x.r.mehrere;
       if (!Array.isArray(m)) return x;
-      const al = await Promise.all(m.slice(0, 30).filter(i => /^[\w-]{20,40}$/.test(i)).map(async i => { try { const y = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', i)); return y.exists() ? lies(y.data()) : null } catch { return null } })), liste = al.filter(Boolean);
-      if (!liste.length) throw { code: 'weg' }; return { liste, von: x.von, fehlt: al.length - liste.length };
+      const al = await Promise.all(m.slice(0, 30).filter(i => /^[\w-]{20,40}$/.test(i)).map(async i => { try { const y = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', i)); return y.exists() ? { ...lies(y.data()), k: m.indexOf(i) } : null } catch { return null } })), liste = al.filter(Boolean);
+      const menu = x.r.menu && typeof x.r.menu === 'object' ? x.r.menu : null; if (!liste.length && (al.length || !menu)) throw { code: 'weg' }; return { liste, menu, von: x.von, fehlt: al.length - liste.length };
     }
   };
 
