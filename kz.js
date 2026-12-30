@@ -49,6 +49,9 @@ window.KZ = (() => {
     } finally { b.disabled = false }
   }
  
+  /* Rufname statt Google-Name, siehe KZ_NAMEN in config.js. Gilt auch für schon Gespeichertes */
+  const ruf = n => { n = n || ''; return window.KZ_NAMEN?.[n.split(' ')[0].toLowerCase()] || n };
+
   /* ---------- Links: ?e=… lädt ein, ?r=Haushalt.Code ist ein geteiltes Rezept. Merken, bis die Anmeldung durch ist ---------- */
   const linkAus = t => { const e = /[?&]e=([\w-]{20,40})/.exec(t)?.[1], r = /[?&]r=([\w-]{3,40}\.[\w-]{20,40})/.exec(t)?.[1]; return e || r ? { e, r, t: Date.now() } : null };
   { const l = linkAus(location.search); if (l) { lsSetz('kz-link', JSON.stringify(l)); history.replaceState(null, '', location.pathname) } }
@@ -125,21 +128,21 @@ window.KZ = (() => {
     if (x.art === 'neu' && drin) { await wahl('Du hast schon einen Haushalt. Diese Einladung ist für jemand anderen, sie bleibt gültig.', { ja: 'Weiter' }); return true }
     if (x.art === 'haushalt' && x.haus === HAUS) { await wahl('Du gehörst schon zu diesem Haushalt.', { ja: 'Weiter' }); return true }
     if (drin && offen()) { await wahl('Es gibt noch Änderungen, die nicht übertragen sind. Öffne den Link danach noch einmal.', { ja: 'Weiter' }); return true }
-    const vor = (user.displayName || '').split(' ')[0], a = x.art === 'neu'
+    const vor = ruf(user.displayName).split(' ')[0], a = x.art === 'neu'
       ? await wahl('Willkommen! Du bekommst eigene Listen und Rezepte. Wie soll dein Haushalt heißen?', { feld: 'Name des Haushalts', wert: vor ? 'Haushalt ' + vor : '', ja: 'Loslegen', nein: drin ? '' : 'Anderes Konto' })
-      : await wahl(`${x.vonName || 'Jemand'} lädt dich in den Haushalt „${x.name || 'Küchenzettel'}“ ein. Ihr seht und ändert dann dieselben Listen und Rezepte.${drin ? ' Dein jetziger Haushalt bleibt bestehen, du kannst unter „Mehr“ zurückwechseln.' : ''}`, { ja: 'Beitreten', nein: drin ? 'Nicht beitreten' : 'Anderes Konto' });
+      : await wahl(`${ruf(x.vonName) || 'Jemand'} lädt dich in den Haushalt „${x.name || 'Küchenzettel'}“ ein. Ihr seht und ändert dann dieselben Listen und Rezepte.${drin ? ' Dein jetziger Haushalt bleibt bestehen, du kannst unter „Mehr“ zurückwechseln.' : ''}`, { ja: 'Beitreten', nein: drin ? 'Nicht beitreten' : 'Anderes Konto' });
     if (!a.ja) { if (!drin) { lsSetz('kz-link', JSON.stringify({ e: c, t: Date.now() })); await anderes() } return drin }
     /* Wer noch dort wohnt: nur ein Hinweis für die Person, die einladen darf. Zugang gibt es erst mit deren Link */
     let wunsch = '';
-    if (x.art === 'neu') for (let t = `Wohnt noch jemand bei dir, der mitmachen soll? Trag die Google-Adresse ein. ${x.vonName || 'Wer dich eingeladen hat'} sieht sie und schickt dann einen Link für euren gemeinsamen Haushalt.`, w = ''; ;) {
-      const q = await wahl(t, { feld: 'name@gmail.com', wert: w, ja: 'Weiter', nein: 'Nein, nur ich' }); if (!q.ja) break;
+    if (x.art === 'neu') for (let t = `Wohnt noch jemand bei dir, der mitmachen soll? Trag die Google-Adresse ein. ${ruf(x.vonName) || 'Wer dich eingeladen hat'} sieht sie und schickt dann einen Link für euren gemeinsamen Haushalt.`, w = ''; ;) {
+      const q = await wahl(t, { feld: 'z. B. name@gmail.com', wert: w, ja: 'Weiter', nein: 'Nein, nur ich' }); if (!q.ja) break;
       w = q.wert.toLowerCase(); if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(w) && w.length <= 120 && w !== (user.email || '').toLowerCase()) { wunsch = w; break }
       t = w === (user.email || '').toLowerCase() ? 'Das ist deine eigene Adresse. Trag die Adresse der anderen Person ein.' : 'Die Adresse sieht nicht richtig aus. Sie muss ein @ enthalten, zum Beispiel name@gmail.com.';
     }
     const h = x.art === 'neu' ? zufall() : x.haus, name = x.art === 'neu' ? a.wert.slice(0, 60) : x.name || '', b = fs.writeBatch(store);
     b.update(d0('einladungen', c), { genutzt: user.uid, haus: h });
     if (x.art === 'neu') b.set(d0('haushalte', h), { name, inhaber: user.uid, code: c, limit: x.limit, belegt: 0, t: Date.now(), ...(wunsch ? { wunsch } : {}) });
-    b.set(d0('haushalte', h, 'zugang', user.uid), { name: user.displayName || user.email, mail: user.email || '', code: c, t: Date.now() });
+    b.set(d0('haushalte', h, 'zugang', user.uid), { name: ruf(user.displayName) || user.email, mail: user.email || '', code: c, t: Date.now() });
     b.set(d0('nutzer', user.uid), { haus: h, alle: { ...(drin ? { [HAUS]: lsHol('kz-hname') || 'Unser Haushalt' } : {}), [h]: name } }, { merge: true });
     try { await b.commit() } catch (e) { console.warn('Einladung', e); lsSetz('kz-link', JSON.stringify({ e: c, t: Date.now() })); const t = 'Das Beitreten hat nicht geklappt. Prüfe dein Netz und versuche es noch einmal.'; if (!(await wahl(t, { ja: 'Noch einmal', nein: 'Abbrechen' })).ja) { linkWeg(); return drin } return einloesen(c, drin) }
     lsSetz('kz-tour', '1'); notiz('Haushalt beigetreten: ' + name); lsSetz('kz-hname', name); setzeHaus(h);
@@ -167,7 +170,7 @@ window.KZ = (() => {
       await pause(4000); if (!navigator.onLine) return;
       if (HAUS === 'unser') {
         if (!(await fs.getDocFromServer(zettel())).exists()) { await fs.setDoc(zettel(), { name: 'Unser Haushalt', limit: MEIN, belegt: 0, t: Date.now() }); lsSetz('kz-fegen', '0') }
-        const z = d0('haushalte', HAUS, 'zugang', user.uid); if (!(await fs.getDocFromServer(z)).exists()) await fs.setDoc(z, { name: user.displayName || user.email, mail: user.email || '', t: Date.now() });
+        const z = d0('haushalte', HAUS, 'zugang', user.uid); if (!(await fs.getDocFromServer(z)).exists()) await fs.setDoc(z, { name: ruf(user.displayName) || user.email, mail: user.email || '', t: Date.now() });
       }
       if (Date.now() - +(lsHol('kz-fegen') || 0) > 864e5) { await platz(); lsSetz('kz-fegen', String(Date.now())); for (const d of (await fs.getDocs(fs.query(fs.collection(store, ...basis(), 'geteilt'), fs.where('bis', '<', Date.now())))).docs) await fs.deleteDoc(d.ref) }
     } catch (e) { console.warn('Haushalt', e?.code || e) }
@@ -328,20 +331,20 @@ window.KZ = (() => {
         for (const d of l.docs) if (d.data().limit > MEIN) await fs.updateDoc(d0('haushalte', d.id), { limit: MEIN });
       } catch { }
       const name = s.data()?.name || 'Unser Haushalt'; lsSetz('kz-hname', name);
-      return { name, chef, warten, weg: chef || HAUS === 'unser' || s.data()?.inhaber === user.uid, ich: user.uid, personen: z.docs.map(d => ({ id: d.id, name: d.data().name, mail: d.data().mail, t: d.data().t })), alle: Object.entries(n?.alle || {}).filter(([k]) => k !== HAUS) };
+      return { name, chef, warten, weg: chef || HAUS === 'unser' || s.data()?.inhaber === user.uid, ich: user.uid, personen: z.docs.map(d => ({ id: d.id, name: ruf(d.data().name), mail: d.data().mail, t: d.data().t })), alle: Object.entries(n?.alle || {}).filter(([k]) => k !== HAUS) };
     }),
     /* nur mit der ersten Adresse aus den Firebase-Regeln. art: „neu“ = eigener Haushalt, „haushalt“ = kommt zu h dazu */
     einladen: netz(async (art, h = HAUS) => {
       if (art === 'neu' && (await zusage()).summe + GAST > HART) throw { code: 'platz' };
       const c = zufall(), name = (await fs.getDocFromServer(d0('haushalte', h))).data()?.name || '';
-      await fs.setDoc(d0('einladungen', c), { art, von: user.uid, vonName: (user.displayName || '').split(' ')[0], name, genutzt: '', bis: Date.now() + 12096e5, ...(art === 'neu' ? { limit: GAST } : { haus: h }) });
+      await fs.setDoc(d0('einladungen', c), { art, von: user.uid, vonName: ruf(user.displayName).split(' ')[0], name, genutzt: '', bis: Date.now() + 12096e5, ...(art === 'neu' ? { limit: GAST } : { haus: h }) });
       return adresse('e=' + c);
     }),
     alle: netz(async () => { const z = await zusage(); await wartend(z); return { ...z, hart: HART, max: MEIN } }), zurueck: netz(c => fs.deleteDoc(d0('einladungen', c))),
     umbenennen: netz(async n => { await fs.updateDoc(zettel(), { name: n }); await fs.setDoc(d0('nutzer', user.uid), { haus: HAUS, alle: { [HAUS]: n } }, { merge: true }); lsSetz('kz-hname', n) }),
     grenze: netz((h, n) => fs.updateDoc(d0('haushalte', h), { limit: n })),
     entfernen: netz((id, h = HAUS) => fs.deleteDoc(d0('haushalte', h, 'zugang', id))),
-    personen: netz(async h => (await fs.getDocs(fs.collection(store, 'haushalte', h, 'zugang'))).docs.map(d => ({ id: d.id, name: d.data().name || d.data().mail || 'Ohne Namen', mail: d.data().mail || '', ich: d.id === user.uid }))),
+    personen: netz(async h => (await fs.getDocs(fs.collection(store, 'haushalte', h, 'zugang'))).docs.map(d => ({ id: d.id, name: ruf(d.data().name) || d.data().mail || 'Ohne Namen', mail: d.data().mail || '', ich: d.id === user.uid }))),
     /* Verlassenen Haushalt samt Inhalt löschen. Geht nur, wenn niemand mehr dazugehört */
     loeschen: netz(async (h, samml) => {
       if (h === 'unser' || h === HAUS) throw { code: 'weg' };
@@ -353,14 +356,14 @@ window.KZ = (() => {
     }),
     wechseln: netz(async h => { if (offen()) throw { code: 'offen' }; await fs.setDoc(d0('nutzer', user.uid), { haus: h, alle: { [HAUS]: lsHol('kz-hname') || 'Unser Haushalt' } }, { merge: true }); setzeHaus(h); leeren(); location.reload() }),
     teilen: netz(async (r, b) => {
-      const c = zufall(), d = { r: JSON.stringify(r), titel: r.title, von: (user.displayName || '').split(' ')[0], g: b ? b.size : 0, bis: Date.now() + 5184e6, t: Date.now() };
+      const c = zufall(), d = { r: JSON.stringify(r), titel: r.title, von: ruf(user.displayName).split(' ')[0], g: b ? b.size : 0, bis: Date.now() + 5184e6, t: Date.now() };
       if (b) await mitZaehlen(pfad('geteilt/' + c), { ...d, b: await roh(b), art: b.type || 'image/jpeg' }); else await fs.setDoc(pfad('geteilt/' + c), d);
       return adresse('r=' + HAUS + '.' + c);
     }),
     /* Über ein gemeinsames Rezeptbuch in den angebotenen Haushalt ziehen. mit: eigene Rezepte und Listen dorthin kopieren */
     zusammen: netz(async (b, mit) => {
       if (offen()) throw { code: 'offen' }; const x = buecher.get(b), h = x?.ziel, alt = HAUS; if (!h || h === alt) throw { code: 'weg' };
-      const z = d0('haushalte', h, 'zugang', user.uid); if (!(await fs.getDocFromServer(z)).exists()) await fs.setDoc(z, { name: user.displayName || user.email, mail: user.email || '', buch: b, alt, t: Date.now() });
+      const z = d0('haushalte', h, 'zugang', user.uid); if (!(await fs.getDocFromServer(z)).exists()) await fs.setDoc(z, { name: ruf(user.displayName) || user.email, mail: user.email || '', buch: b, alt, t: Date.now() });
       await fs.setDoc(d0('nutzer', user.uid), { haus: h, alle: { [alt]: lsHol('kz-hname') || 'Unser Haushalt', [h]: x.zielName || '' } }, { merge: true });
       if (mit) lsSetz('kz-umzug', alt); lsSetz('kz-hname', x.zielName || ''); setzeHaus(h); leeren(); location.reload();
     }),
@@ -387,7 +390,7 @@ window.KZ = (() => {
     geteilt: async () => {
       const l = link()?.r; if (!l) return null; await da; if (!navigator.onLine) throw { code: 'offline' };
       const [h, c] = l.split('.'); let s; try { s = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', c)) } catch (e) { if (!NEIN(e)) throw { code: 'offline' } } linkWeg();
-      if (!s?.exists()) throw { code: 'weg' }; const lies = d => ({ r: JSON.parse(d.r), von: d.von || '', bild: d.b ? new Blob([d.b.toUint8Array()], { type: d.art }) : null }), x = lies(s.data()), m = x.r.mehrere;
+      if (!s?.exists()) throw { code: 'weg' }; const lies = d => ({ r: JSON.parse(d.r), von: ruf(d.von), bild: d.b ? new Blob([d.b.toUint8Array()], { type: d.art }) : null }), x = lies(s.data()), m = x.r.mehrere;
       if (!Array.isArray(m)) return x;
       const al = await Promise.all(m.slice(0, 30).filter(i => /^[\w-]{20,40}$/.test(i)).map(async i => { try { const y = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', i)); return y.exists() ? lies(y.data()) : null } catch { return null } })), liste = al.filter(Boolean);
       if (!liste.length) throw { code: 'weg' }; return { liste, von: x.von, fehlt: al.length - liste.length };

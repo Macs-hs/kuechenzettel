@@ -10,3 +10,5 @@ window.KZ_CONFIG = {
 };
 /* Adresse des Dienstes bei Cloudflare für den Link-Import (cloudflare-worker.js). Solange hier null steht, gibt es den Import nicht. */
 window.KZ_HOLER = "https://kuechenzettel-import.legendofscoopex.workers.dev";
+/* Wer bei Google anders heißt, als er in der App stehen soll: erstes Wort des Google-Namens (klein) → Name */
+window.KZ_NAMEN = { nxt: "Max" };
