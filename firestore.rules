@@ -43,6 +43,8 @@ service cloud.firestore {
     function buch(b) { return get(/databases/$(database)/documents/buecher/$(b)).data; }
     function mit(b) { return da() && mail() in buch(b).mails; }
 
+    function beitritt(c) { return get(/databases/$(database)/documents/links/$(c)).data; }
+
     match /buecher/{b} {
       allow get, list: if da() && mail() in resource.data.mails;
       allow create: if da() && b.size() >= 20 && neu().von == ich() && mail() in neu().mails && neu().mails.size() <= 20
@@ -56,6 +58,11 @@ service cloud.firestore {
             && neu().mails.size() <= 20 && drin(neu().dazu.haus)
             && neu().mails == resource.data.mails.concat([
               get(/databases/$(database)/documents/haushalte/$(neu().dazu.haus)/zugang/$(neu().dazu.uid)).data.mail.lower()]))
+        // Per Link beitreten: nur mit gültigem Link und nur, wer schon zu einem Haushalt gehört
+        || (!(mail() in resource.data.mails) && neu().diff(resource.data).affectedKeys().hasOnly(['mails', 'dazu', 'link'])
+            && neu().mails.size() <= 20 && neu().mails == resource.data.mails.concat([mail()])
+            && neu().dazu.uid == ich() && drin(neu().dazu.haus)
+            && beitritt(neu().link).buch == b && beitritt(neu().link).bis > jetzt())
         || (mail() in resource.data.mails && neu().diff(resource.data).affectedKeys().hasOnly(['ziel', 'zielName', 'zielVon'])
             && (neu().ziel == '' || drin(neu().ziel))));
       allow delete: if da() && resource.data.von == ich() && resource.data.mails.size() == 1;
@@ -68,6 +75,14 @@ service cloud.firestore {
         allow read, delete: if mit(b);
         allow create: if mit(b) && drin(neu().haus) && passt(neu().haus);
       }
+    }
+
+    // Links zu gemeinsamen Listen und Rezeptbüchern. Erstellen kann sie nur, wer die Liste oder das Buch angelegt hat
+    match /links/{c} {
+      allow get: if da();
+      allow list, delete: if da() && resource.data.von == ich();
+      allow create: if da() && c.size() >= 20 && neu().von == ich() && buch(neu().buch).von == ich()
+        && neu().bis <= jetzt() + 1300000000;
     }
 
     // Merkt sich, in welchem Haushalt ein Konto gerade ist

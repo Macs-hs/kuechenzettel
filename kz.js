@@ -52,8 +52,8 @@ window.KZ = (() => {
   /* Rufname statt Google-Name, siehe KZ_NAMEN in config.js. Gilt auch für schon Gespeichertes */
   const ruf = n => { n = n || ''; return window.KZ_NAMEN?.[n.split(' ')[0].toLowerCase()] || n };
 
-  /* ---------- Links: ?e=… lädt ein, ?r=Haushalt.Code ist ein geteiltes Rezept. Merken, bis die Anmeldung durch ist ---------- */
-  const linkAus = t => { const e = /[?&]e=([\w-]{20,40})/.exec(t)?.[1], r = /[?&]r=([\w-]{3,40}\.[\w-]{20,40})/.exec(t)?.[1]; return e || r ? { e, r, t: Date.now() } : null };
+  /* ---------- Links: ?e=… lädt ein, ?r=Haushalt.Code ist ein geteiltes Rezept, ?b=… führt in eine gemeinsame Liste oder ein Rezeptbuch. Merken, bis die Anmeldung durch ist ---------- */
+  const linkAus = t => { const e = /[?&]e=([\w-]{20,40})/.exec(t)?.[1], r = /[?&]r=([\w-]{3,40}\.[\w-]{20,40})/.exec(t)?.[1], b = /[?&]b=([\w-]{20,40})/.exec(t)?.[1]; return e || r || b ? { e, r, b, t: Date.now() } : null };
   { const l = linkAus(location.search); if (l) { lsSetz('kz-link', JSON.stringify(l)); history.replaceState(null, '', location.pathname) } }
   const link = () => { try { const l = JSON.parse(lsHol('kz-link')); return l && Date.now() - l.t < 864e5 ? l : null } catch { return null } }, linkWeg = () => { try { localStorage.removeItem('kz-link') } catch { } };
 
@@ -74,7 +74,7 @@ window.KZ = (() => {
       const vorher = user; user = u;
       if (!u) {
         if (!selbst) notiz(vorher ? 'Anmeldung von Firebase beendet' : lsHol('kz-mail') ? 'Geöffnet, Anmeldung war weg' : 'Geöffnet, Speicher war leer');
-        if (!vorher) tor(link()?.e ? 'Du bist zum Küchenzettel eingeladen. Melde dich zuerst mit deinem Google-Konto an.' : link()?.r ? 'Jemand hat ein Rezept oder Menü mit dir geteilt. Melde dich an, um es zu öffnen.' : 'Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return
+        if (!vorher) tor(link()?.e ? 'Du bist zum Küchenzettel eingeladen. Melde dich zuerst mit deinem Google-Konto an.' : link()?.r ? 'Jemand hat ein Rezept oder Menü mit dir geteilt. Melde dich an, um es zu öffnen.' : link()?.b ? 'Jemand möchte eine Liste oder ein Rezeptbuch mit dir teilen. Melde dich zuerst mit deinem Google-Konto an.' : 'Melde dich an, um eure Listen und Rezepte zu sehen.', 'Mit Google anmelden'); return
       }
       if (!angemeldet) { angemeldet = true; notiz(torOffen() ? 'Angemeldet' : 'Geöffnet, noch angemeldet') }
       if (vorher && vorher.uid !== u.uid) return location.reload();
@@ -157,6 +157,7 @@ window.KZ = (() => {
   async function ankommen() {
     let da = await finden(); const l = link();
     if (l?.e) { if (navigator.onLine) da = await einloesen(l.e, da) }
+    if (!da && l?.b) { linkWeg(); meldung = 'Für diesen Link brauchst du zuerst einen eigenen Zugang zum Küchenzettel. Lass dich einladen und öffne den Link danach noch einmal.' }
     while (!da) {
       const a = await wahl((meldung ? meldung + ' ' : '') + `Du bist als ${user.email} angemeldet, gehörst aber noch zu keinem Haushalt. Öffne deinen Einladungslink oder füge ihn hier ein.`, { feld: 'Einladungslink', ja: 'Weiter', nein: 'Anderes Konto' }); meldung = '';
       if (!a.ja) await anderes();
@@ -304,7 +305,22 @@ window.KZ = (() => {
     /* alle aus dem eigenen Haushalt aufnehmen, die noch fehlen */
     dazuholen: b => netz(async () => { let m = [...buecher.get(b).mails], n = 0; for (const d of (await fs.getDocs(fs.collection(store, ...basis(), 'zugang'))).docs) { const x = (d.data().mail || '').toLowerCase(); if (!x || m.includes(x) || m.length >= 20) continue; m = [...m, x]; await fs.updateDoc(d0('buecher', b), { mails: m, dazu: { haus: HAUS, uid: d.id } }); n++ } return n })(),
     verlassen: b => netz(() => fs.updateDoc(d0('buecher', b), { mails: buecher.get(b).mails.filter(m => m !== user.email.toLowerCase()) }))(),
-    aufloesen: b => netz(async () => { for (const c of ['rezepte', 'bilder']) for (const d of (await fs.getDocs(fs.collection(store, 'buecher', b, c))).docs) await fs.deleteDoc(d.ref); await fs.deleteDoc(d0('buecher', b)) })()
+    /* Einladungslink zu einer Liste oder einem Buch. Ein noch gültiger wird wieder angezeigt, es gibt immer nur einen */
+    linkNeu: b => netz(async () => {
+      const x = buecher.get(b), l = (await fs.getDocs(fs.query(fs.collection(store, 'links'), fs.where('von', '==', user.uid)))).docs.filter(d => d.data().buch === b), g = l.find(d => d.data().bis > Date.now() + 1728e5);
+      for (const d of l) if (d !== g) await fs.deleteDoc(d0('links', d.id)); if (g) return { url: adresse('b=' + g.id), schon: true };
+      const c = zufall(); await fs.setDoc(d0('links', c), { buch: b, von: user.uid, vonName: ruf(user.displayName).split(' ')[0], name: x.name, art: x.art || 'buch', bis: Date.now() + 12096e5 }); return { url: adresse('b=' + c) };
+    })(),
+    linkZu: c => netz(() => fs.deleteDoc(d0('links', c)))(),
+    linksWeg: async b => { try { for (const d of (await fs.getDocs(fs.query(fs.collection(store, 'links'), fs.where('von', '==', user.uid)))).docs) if (d.data().buch === b) await fs.deleteDoc(d0('links', d.id)) } catch (e) { if (!NEIN(e)) throw e } },
+    /* Wer entfernt wird, soll mit einem alten Link nicht wieder hineinkommen */
+    entfernen: (b, m) => netz(async () => { await buch.linksWeg(b); await fs.updateDoc(d0('buecher', b), { mails: buecher.get(b).mails.filter(x => x !== m) }) })(),
+    einladung: async () => {
+      const c = link()?.b; if (!c) return null; await da; if (!navigator.onLine) throw { code: 'offline' }; let s; try { s = await fs.getDocFromServer(d0('links', c)) } catch (e) { if (!NEIN(e)) throw { code: 'offline' } } linkWeg();
+      const x = s?.exists() ? s.data() : null; if (!x || x.bis < Date.now()) throw { code: 'weg' }; for (let n = 0; !buecherDa && n < 24; n++) await pause(250); return { ...x, c, vonName: ruf(x.vonName), schon: buecher.has(x.buch) };
+    },
+    beitreten: x => netz(async () => { await fs.updateDoc(d0('buecher', x.buch), { mails: fs.arrayUnion(user.email.toLowerCase()), dazu: { haus: HAUS, uid: user.uid }, link: x.c }); for (let n = 0; !buecher.has(x.buch) && n < 40; n++) await pause(200) })(),
+    aufloesen: b => netz(async () => { await buch.linksWeg(b); for (const c of ['rezepte', 'bilder']) for (const d of (await fs.getDocs(fs.collection(store, 'buecher', b, c))).docs) await fs.deleteDoc(d.ref); await fs.deleteDoc(d0('buecher', b)) })()
   };
 
   /* ---------- Rezeptseiten holen: über den kleinen Dienst bei Cloudflare ---------- */
