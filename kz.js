@@ -180,11 +180,29 @@ window.KZ = (() => {
   /* ---------- Daten: gleiche Form wie in der Claude-Version ---------- */
   const pfad = p => fs.doc(store, ...basis(), ...p.split('/'));
   const schreib = f => async (...a) => { if (!navigator.onLine) throw { code: 'unavailable' }; try { return await f(...a) } catch (e) { throw fehler(e) } };
-  const ref = p => p.startsWith('recipes/') ? rezeptRef(p.slice(8)) : ({ set: schreib(d => fs.setDoc(pfad(p), d)), update: schreib(d => fs.updateDoc(pfad(p), d)), delete: schreib(() => fs.deleteDoc(pfad(p))) });
+  const ref = p => /^(items|standard|trips|lists)\/g-/.test(p) ? listRef(p) : p.startsWith('recipes/') ? rezeptRef(p.slice(8)) : ({ set: schreib(d => fs.setDoc(pfad(p), d)), update: schreib(d => fs.updateDoc(pfad(p), d)), delete: schreib(() => fs.deleteDoc(pfad(p))) });
 
   /* ---------- Gemeinsame Rezeptbücher ----------
      Die App bekommt eigene und gemeinsame Rezepte in einer Liste, gemeinsame tragen „buch“. Gespeichert wird getrennt:
      das Rezept im Buch, Favorit und „zuletzt eingekauft“ beim eigenen Haushalt. */
+  /* Gemeinsame Listen liegen genauso, nur mit art „liste“: im selben Ordner steht je Eintrag, was er ist (i Artikel, s Standard, t Einkauf).
+     In der App heißt die Liste g-<Kennung>, und jede Kennung darin beginnt damit */
+  const sendeL = new Map();
+  const LK = { items: 'i', standard: 's', trips: 't' }, istL = b => buecher.get(b)?.art === 'liste';
+  const listRef = p => {
+    const [, c, b, rest] = /^(\w+)\/g-([^~]+)~?(.*)$/.exec(p), dort = () => c === 'lists' ? d0('buecher', b, 'rezepte', 'info') : d0('buecher', b, 'rezepte', LK[c] + '~' + rest);
+    return {
+      set: schreib(async d => {
+        if (c !== 'lists') return inBuch(() => fs.setDoc(dort(), { ...d, k: LK[c] }))();
+        const x = buecher.get(b); await inBuch(() => fs.setDoc(dort(), { k: 'info', bild: d.art || '' }))();
+        if (x && x.von === user.uid && d.name && d.name !== x.name) await inBuch(() => fs.updateDoc(d0('buecher', b), { name: d.name }))();
+      }),
+      update: schreib(d => inBuch(() => fs.updateDoc(dort(), d))()), delete: schreib(() => inBuch(() => fs.deleteDoc(dort()))())
+    };
+  };
+  const listDocs = c => { const l = []; for (const [b, x] of buecher) if (x.art === 'liste') { const m = rezepte.get(b) || new Map(), id = 'g-' + b;
+    if (c === 'lists') l.push({ id, data: () => ({ name: x.name, t: x.t, g: x.mails.length, meins: x.von === user?.uid, ...(m.get('info')?.bild ? { art: m.get('info').bild } : {}) }) });
+    else for (const [k, d] of m) if (d.k === LK[c]) l.push({ id: id + '~' + k.slice(2), data: () => { const { k: _, ...y } = d; return y } }) } return l };
   const buecher = new Map(), rezepte = new Map(), buchAbo = new Map(), bildBuch = new Map(), bildG = new Map(); let merk = {}, merkAbo = null, buecherDa = false, buecherAlt = false, sende = () => { };
   let wo = {}; try { wo = JSON.parse(lsHol('ek-wo')) || {} } catch { }
   /* Allein im Haushalt? „unser“ gehört immer zu zweit */
@@ -204,8 +222,8 @@ window.KZ = (() => {
   /* Bild eines gelöschten Rezepts entfernen, wenn es nach der Frist zum Rückgängigmachen niemand mehr braucht */
   const bildWeg = async (b, img) => { try { if (![...(rezepte.get(b)?.values() || [])].some(r => r.img === img)) await fs.deleteDoc(d0('buecher', b, 'bilder', img)) } catch { } };
   function buecherHoeren() {
-    let mal = 0; const M = user.email.toLowerCase(), melde = () => { dispatchEvent(new Event('kz-buch')); sende() }, fertigB = () => { if (!buecherDa && [...buecher.keys()].every(b => rezepte.has(b))) buecherDa = true };
-    setTimeout(() => { if (!buecherDa) { buecherDa = true; sende() } }, 5000);
+    let mal = 0; const M = user.email.toLowerCase(), melde = () => { sendeL.forEach(f => f()); dispatchEvent(new Event('kz-buch')); sende() }, fertigB = () => { if (!buecherDa && [...buecher.keys()].every(b => rezepte.has(b))) buecherDa = true };
+    setTimeout(() => { if (!buecherDa) { buecherDa = true; melde() } }, 5000);
     const los = () => fs.onSnapshot(fs.query(fs.collection(store, 'buecher'), fs.where('mails', 'array-contains', M)), s => {
       buecher.clear(); for (const d of s.docs) buecher.set(d.id, d.data());
       for (const [b, ab] of buchAbo) if (!buecher.has(b)) { ab(); buchAbo.delete(b); rezepte.delete(b) }
@@ -217,12 +235,15 @@ window.KZ = (() => {
     }, e => { if (NEIN(e) && mal++ < 2) return setTimeout(los, 2500); if (NEIN(e)) buecherAlt = true; buecherDa = true; melde() });
     los();
   }
-  const gemeinsam = () => { const l = []; wo = {}; for (const [b, m] of rezepte) for (const [id, d] of m) { wo[id] = b; l.push({ id, data: () => ({ ...d, fav: !!merk[id]?.fav, last: merk[id]?.last || 0, buch: b }) }) } if (buecherDa) lsSetz('ek-wo', JSON.stringify(wo)); return l };
+  const gemeinsam = () => { const l = []; wo = {}; for (const [b, m] of rezepte) if (!istL(b)) for (const [id, d] of m) { wo[id] = b; l.push({ id, data: () => ({ ...d, fav: !!merk[id]?.fav, last: merk[id]?.last || 0, buch: b }) }) } if (buecherDa) lsSetz('ek-wo', JSON.stringify(wo)); return l };
 
   const abfrage = (c, t = []) => c === 'recipes' ? { onSnapshot: (ok, no) => {
     let s0 = null; if (!buecherLaeuft) { buecherLaeuft = true; buecherHoeren(); zaehle() }
     sende = () => { if (s0 && buecherDa) ok({ metadata: s0.metadata, docs: [...s0.docs, ...gemeinsam()] }) };
     return abfrage1(c, t).onSnapshot(s => { s0 = s; if (s.metadata.fromCache && !buecherDa) ok(s); else sende() }, no);
+  } } : LK[c] || c === 'lists' ? { orderBy: (k, r) => abfrage(c, [...t, fs.orderBy(k, r)]), limit: n => abfrage(c, [...t, fs.limit(n)]), onSnapshot: (ok, no) => {
+    let s0 = null; const f = () => { if (s0 && buecherDa) ok({ metadata: s0.metadata, docs: [...s0.docs, ...listDocs(c)] }) }; sendeL.set(c, f);
+    return abfrage1(c, t).onSnapshot(s => { s0 = s; f() }, no);
   } } : abfrage1(c, t);
   let buecherLaeuft = false;
   const abfrage1 = (c, t = []) => ({
@@ -274,9 +295,11 @@ window.KZ = (() => {
 
   /* Bücher verwalten: Adressen und Name ändert, wer es angelegt hat. Rezepte ändern alle */
   const buch = {
-    liste: () => [...buecher].map(([id, x]) => ({ id, ...x, n: rezepte.get(id)?.size || 0, meins: x.von === user?.uid })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
+    /* Gemeinsame Listen und was darin steht */
+    listen: () => [...buecher].filter(([, x]) => x.art === 'liste').map(([id, x]) => ({ id, ...x, meins: x.von === user?.uid })),
+    liste: () => [...buecher].filter(([, x]) => x.art !== 'liste').map(([id, x]) => ({ id, ...x, n: rezepte.get(id)?.size || 0, meins: x.von === user?.uid })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
     get alt() { return buecherAlt }, get bereit() { return buecherDa }, get ich() { return (user?.email || '').toLowerCase() }, get haus() { return HAUS }, get solo() { return HAUS !== 'unser' && zahl < 2 },
-    neu: n => netz(async () => { const b = zufall(), z = await fs.getDocs(fs.collection(store, ...basis(), 'zugang')), m = new Set([user.email.toLowerCase(), ...z.docs.map(d => (d.data().mail || '').toLowerCase()).filter(Boolean)]); await fs.setDoc(d0('buecher', b), { name: n, von: user.uid, haus: HAUS, mails: [...m].slice(0, 20), t: Date.now() }); return b })(),
+    neu: (n, art) => netz(async () => { const b = zufall(), z = await fs.getDocs(fs.collection(store, ...basis(), 'zugang')), m = new Set([user.email.toLowerCase(), ...z.docs.map(d => (d.data().mail || '').toLowerCase()).filter(Boolean)]); await fs.setDoc(d0('buecher', b), { name: n, von: user.uid, haus: HAUS, mails: [...m].slice(0, 20), t: Date.now(), ...(art ? { art } : {}) }); return b })(),
     aendern: (b, d) => netz(() => fs.updateDoc(d0('buecher', b), d))(),
     /* alle aus dem eigenen Haushalt aufnehmen, die noch fehlen */
     dazuholen: b => netz(async () => { let m = [...buecher.get(b).mails], n = 0; for (const d of (await fs.getDocs(fs.collection(store, ...basis(), 'zugang'))).docs) { const x = (d.data().mail || '').toLowerCase(); if (!x || m.includes(x) || m.length >= 20) continue; m = [...m, x]; await fs.updateDoc(d0('buecher', b), { mails: m, dazu: { haus: HAUS, uid: d.id } }); n++ } return n })(),
