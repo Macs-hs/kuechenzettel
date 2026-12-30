@@ -497,7 +497,7 @@ ${b.meins?b.mails.length===1?'<button type="button" class="sec del" id="gl-w">Li
     if($('gl-l'))$('gl-l').onclick=()=>frag('Liste verlassen?','Du siehst „'+esc(b.name)+'“ dann nicht mehr. Für die anderen bleibt sie.','Verlassen',async()=>{await B.verlassen(id);pick('zuhause');D.close();toast('Liste verlassen')});
     if($('gl-w'))$('gl-w').onclick=()=>frag('Liste löschen?','Alle Artikel, die Standardliste und die Einkäufe dieser Liste werden gelöscht. Das lässt sich nicht rückgängig machen.','Löschen',async()=>{await B.aufloesen(id);pick('zuhause');D.close();toast('Liste gelöscht')})};zeig()}
 const byName=(a,b)=>a.name.localeCompare(b.name,'de');
-let chipZ=null,drag=null,noClick=0,knows=false;try{knows=localStorage.getItem('ek-zieh')==='1'}catch{}
+let aelter=0,chipZ=null,drag=null,noClick=0,knows=false;try{knows=localStorage.getItem('ek-zieh')==='1'}catch{}
 /* Eigene Reihenfolge je Liste: g = innerhalb der Abteilungen, f = Ansicht ohne Kategorien.
    Gemerkt werden Namen, damit die Reihenfolge beim nächsten Einkauf wieder stimmt. */
 const ok=i=>ck(i.name)+(i.tag?'|'+key(i.tag):''),ordOf=()=>S.settings.find(s=>s.id==='ord-'+cur)||{};
@@ -552,7 +552,9 @@ function render(){
   const fr=freq(cur).filter(x=>x.n>1&&!st.some(s=>ck(s.name)===x.k)).slice(0,20);
   $('freq').innerHTML=fr.length?`<ul class="card">${fr.map(x=>`<li><label style="cursor:default"><span class="n">${esc(x.name)}<br><span class="soft">${x.n}-mal gekauft, zuletzt ${day(x.last)}</span></span></label><button class="sec" data-a="tostd" data-n="${esc(x.name)}" data-c="${esc(x.cat)}">Zum Standard</button><button class="ic" data-a="again" data-n="${esc(x.name)}" data-c="${esc(x.cat)}" aria-label="${esc(x.name)} auf die Liste">${PLUS}</button></li>`).join('')}</ul>`:'<p>Sobald ihr etwas zum zweiten Mal gekauft habt, steht es hier.</p>';
   const auf=new Set([...document.querySelectorAll('#hist details[open]')].map(d=>d.dataset.id));
-  $('hist').innerHTML=S.trips.length?S.trips.slice(0,30).map(t=>`<details data-id="${esc(t.id)}" ${auf.has(t.id)?'open':''}><summary>${new Date(t.t).toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}, ${(t.items||[]).length} Artikel${lists().length>1&&lists().some(l=>l.id===t.list)?', '+esc(lname(t.list)):''}</summary><p>${(t.items||[]).map(x=>esc((x.qty?x.qty+' ':'')+x.name+(x.tag?' ('+x.tag+')':''))).join(', ')}</p><button class="go" data-a="redo" data-id="${esc(t.id)}" style="width:100%;margin-bottom:14px">Einkauf wiederholen</button></details>`).join(''):'<p class="soft">Noch kein Einkauf abgeschlossen.</p>';
+  /* Letzter Monat, Älteres auf Wunsch in Schritten */
+  const hn=S.trips.filter(t=>t.t>Date.now()-31*864e5).length,hz=aelter?hn+aelter:hn,hr=S.trips.length-hz;
+  $('hist').innerHTML=S.trips.length?(hz?'':'<p class="soft">Im letzten Monat kein Einkauf.</p>')+S.trips.slice(0,hz).map(t=>`<details data-id="${esc(t.id)}" ${auf.has(t.id)?'open':''}><summary>${new Date(t.t).toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}, ${(t.items||[]).length} Artikel${lists().length>1&&lists().some(l=>l.id===t.list)?', '+esc(lname(t.list)):''}</summary><p>${(t.items||[]).map(x=>esc((x.qty?x.qty+' ':'')+x.name+(x.tag?' ('+x.tag+')':''))).join(', ')}</p><button class="go" data-a="redo" data-id="${esc(t.id)}" style="width:100%;margin-bottom:14px">Einkauf wiederholen</button></details>`).join('')+(hr>0?`<button type="button" class="sec" id="hi-m" data-a="aelter" style="width:100%;margin-top:12px">Ältere anzeigen</button>`:'')+(aelter?'<button type="button" class="sec" id="hi-w" data-a="neuere" style="width:100%;margin-top:12px">Nur letzten Monat anzeigen</button>':''):'<p class="soft">Noch kein Einkauf abgeschlossen.</p>';
   recs();if(f&&document.activeElement?.id!==f)$(f)?.focus({preventScroll:true})}
 const blob=id=>KZ?KZ.bild(id):'/_blob/'+encodeURIComponent(id),bildW=async id=>KZ?await KZ.bildW(id):blob(id);
 const HUE={'Frühstück':0,Mittagessen:1,Abendessen:2,Snack:6,'Getränke':7,Nachtisch:3,'Kuchen & Gebäck':4,Sonstiges:5},gl=g=>({Mittagessen:'Mittag',Abendessen:'Abend','Kuchen & Gebäck':'Gebäck'})[g]||g,DIET={veg:'Vegetarisch',vegan:'Vegan'};
@@ -1231,6 +1233,7 @@ const newList=()=>listDlg();
 const A={
  tick:b=>{write('items/'+b.dataset.id,'update',{done:b.checked})},
  edit:b=>{const i=S.items.find(x=>x.id===b.dataset.id);if(i)editDlg('items',i)},
+ aelter:()=>{const n=document.querySelectorAll('#hist details').length;aelter+=20;render();document.querySelectorAll('#hist summary')[n]?.focus({preventScroll:true})},neuere:()=>{aelter=0;render();$('hi-m')?.focus({preventScroll:true});$('hist').closest('.blk')?.scrollIntoView({block:'nearest'})},
  redo:b=>{const t=S.trips.find(x=>x.id===b.dataset.id);if(t)redoDlg(t)},
  flat:()=>{flat=!flat;try{localStorage.setItem('ek-flach',flat?'1':'0')}catch{}render();toast(flat?'Kategorien ausgeblendet':'Kategorien eingeblendet')},
  tag:b=>{const i=S.items.find(x=>x.id===b.dataset.id);if(i)tagDlg(i)},
