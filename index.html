@@ -309,7 +309,8 @@ const CATS=[
 ['brot','Brot & Backwaren','brot broetchen toast baguette brezel croissant wrap tortilla fladenbrot knaeckebrot semmel weckle laugenstange zopf kuchen berliner burgerbroetchen'],
 ['kuehl','Kühlregal','milch butter margarine joghurt jogurt quark sahne schmand frischkaese kaese mozzarella parmesan feta gouda skyr ei eier pudding hafermilch sojamilch mandelmilch creme-fraiche fraiche mascarpone tofu hummus blaetterteig pizzateig maultasche spaetzle gnocchi tortellini kefir buttermilch ricotta halloumi'],
 ['fleisch','Fleisch & Fisch','fleisch hackfleisch hack gehacktes haehnchen huhn pute putenbrust schnitzel steak rind schwein bratwurst wurst salami schinken speck lachs fisch forelle garnele aufschnitt leberkaese wuerstchen saitenwuerstle lyoner kassler braten gulasch filet'],
-['vorrat','Nudeln, Reis & Konserven','pflaumenmus schnetzel sojaschnetzel nudel spaghetti penne fusilli pasta reis milchreis couscous bulgur linse kichererbse bohne kidneybohne mais erbse passierte gehackte dosentomaten tomatenmark kokosmilch thunfisch bruehe suppe haferflocken muesli cornflakes marmelade honig nutella erdnussbutter aufstrich quinoa apfelmus sauerkraut oliven gewuerzgurken essiggurken kartoffelpueree konserve lasagneplatten'],
+['vorrat','Nudeln & Reis','schnetzel sojaschnetzel nudel spaghetti makkaroni penne fusilli pasta reis milchreis couscous bulgur griess polenta linse bruehe suppe haferflocken muesli cornflakes quinoa kartoffelpueree lasagneplatten'],
+['konserve','Konserven','konserve kichererbse bohne kidneybohne mais erbse passierte dosentomaten pizzatomaten tomatenmark paprikamark kokosmilch thunfisch apfelmus sauerkraut oliven gewuerzgurken essiggurken schattenmorellen pflaumenmus marmelade honig nutella erdnussbutter aufstrich'],
 ['backen','Backen','lebensmittelfarbe mehl zucker puderzucker vanillezucker backpulver hefe natron speisestaerke staerke kuvertuere backkakao kakao mandeln haselnuesse streusel gelatine marzipan rosinen backmischung vanille tortenguss paniermehl semmelbroesel kokosraspel sirup agavendicksaft'],
 ['wuerze','Gewürze, Öl & Soßen','salz meersalzflocken kardamom nelke pfeffer oel olivenoel essig balsamico senf ketchup mayonnaise mayo sosse sauce sojasosse pesto gewuerz currypulver curry paprikapulver zimt oregano thymian rosmarin muskat dressing kreuzkuemmel kurkuma'],
 ['snack','Snacks & Süßes','schokolade chips keks gummibaerchen bonbon nuesse erdnuesse cracker salzstangen popcorn riegel lebkuchen plaetzchen waffel praline kaugummi studentenfutter'],
@@ -321,7 +322,7 @@ const CATS=[
 ['wohnen','Wohnen','regal kissen decke lampe teppich bettwaesche handtuch vorhang geschirr teller stuhl tisch kommode matratze bilderrahmen spannbettlaken korb schublade aufbewahrungsbox kleiderbuegel'],
 ['sport','Sport & Outdoor','zelt isomatte schlafsack rucksack trinkflasche wanderschuh turnschuh laufschuh sporthose klettergurt fahrradschlauch hantel badehose schwimmbrille stirnlampe campingkocher gaskartusche hering karabiner regenjacke'],
 ['sonst','Sonstiges','']];
-const ICON={obst:['#6f9c50','M12 8c-5-3-8 1-7 6s4 7 7 5c3 2 6 0 7-5s-2-9-7-6zM12 8c0-3 1-5 3-5'],brot:['#cf8f3f','M5 11a4 4 0 0 1 3-6h8a4 4 0 0 1 3 6v8H5zM10 9v2M14 9v2'],kuehl:['#6b8fbd','M8 8l2-3V3h4v2l2 3v13H8zM8 13h8'],fleisch:['#d9705a','M3 12c4-6 10-6 14-1l4-3v8l-4-3c-4 5-10 5-14-1zM8 11v.1'],vorrat:['#c78a2c','M6 6h12v13H6zM6 10h12M6 15h12M8 3h8'],backen:['#b87f9d','M5 12h14l-2 8H7zM5 12a4 4 0 0 1 3-6 4 4 0 0 1 8 0 4 4 0 0 1 3 6'],wuerze:['#c25c3a','M8 9h8v11H8zM9 9V5h6v4M11 13h2M11 3h2'],snack:['#a06a4b','M6 4h12v16H6zM12 4v16M6 9.300h12M6 14.700h12'],drink:['#3f8a7c','M7 8h10l-1 12H8zM12 8l2-5h3M7.500 12h9'],tk:['#6b8fbd','M12 3v18M4 7.500l16 9M20 7.500l-16 9'],hygiene:['#8f7bb5','M8 11h8v10H8zM10 11V7h4v4M12 7V4h4'],haushalt:['#4f8475','M14 3l-3 9M7 12h9l2 9H5zM10 17v4M14 17v4'],bau:['#b0803a','M4 6h10l3 3-3 3h-3v8H8v-8H4z'],wohnen:['#8f7bb5','M4 12V9a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 12h3v4h12v-4h3v7H3z'],sport:['#4a8a5a','M12 4L3 20h18zM12 12l-4 8M12 12l4 8'],sonst:['#8c7565','M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0']};
+const ICON={obst:['#6f9c50','M12 8c-5-3-8 1-7 6s4 7 7 5c3 2 6 0 7-5s-2-9-7-6zM12 8c0-3 1-5 3-5'],brot:['#cf8f3f','M5 11a4 4 0 0 1 3-6h8a4 4 0 0 1 3 6v8H5zM10 9v2M14 9v2'],kuehl:['#6b8fbd','M8 8l2-3V3h4v2l2 3v13H8zM8 13h8'],fleisch:['#d9705a','M3 12c4-6 10-6 14-1l4-3v8l-4-3c-4 5-10 5-14-1zM8 11v.1'],vorrat:['#c78a2c','M3.500 12h17a8.500 8.500 0 0 1-17 0zM8 12c-1.500-2.500 1.500-4 0-7M12 12c-1.500-2.500 1.500-4 0-7M16 12c-1.500-2.500 1.500-4 0-7'],konserve:['#7d8a3c','M6 6h12v13H6zM6 10h12M6 15h12M8 3h8'],backen:['#b87f9d','M5 12h14l-2 8H7zM5 12a4 4 0 0 1 3-6 4 4 0 0 1 8 0 4 4 0 0 1 3 6'],wuerze:['#c25c3a','M8 9h8v11H8zM9 9V5h6v4M11 13h2M11 3h2'],snack:['#a06a4b','M6 4h12v16H6zM12 4v16M6 9.300h12M6 14.700h12'],drink:['#3f8a7c','M7 8h10l-1 12H8zM12 8l2-5h3M7.500 12h9'],tk:['#6b8fbd','M12 3v18M4 7.500l16 9M20 7.500l-16 9'],hygiene:['#8f7bb5','M8 11h8v10H8zM10 11V7h4v4M12 7V4h4'],haushalt:['#4f8475','M14 3l-3 9M7 12h9l2 9H5zM10 17v4M14 17v4'],bau:['#b0803a','M4 6h10l3 3-3 3h-3v8H8v-8H4z'],wohnen:['#8f7bb5','M4 12V9a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 12h3v4h12v-4h3v7H3z'],sport:['#4a8a5a','M12 4L3 20h18zM12 12l-4 8M12 12l4 8'],sonst:['#8c7565','M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0']};
 const tile=c=>`<span class="tile" style="background:${ICON[c][0]}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[c][1]}"/></svg></span>`;
 const NAME=Object.fromEntries(CATS.map(c=>[c[0],c[1]]));
 const $=i=>document.getElementById(i);
@@ -335,6 +336,7 @@ try{tab=localStorage.getItem('ek-tab')||tab;cur=localStorage.getItem('ek-list')|
 function guess(name){
   const m=S.catmem.find(c=>c.id===key(name));if(m&&NAME[m.cat])return m.cat;
   const n=norm(name);if(/^(tk|tiefk|gefror)/.test(n))return'tk';
+  if(/(gehackt|stueckig|geschael|passiert)\w* tomaten|tomaten\W.*(gehackt|stueckig|geschael|passiert|dose)/.test(n)&&NAME.konserve)return'konserve';
   let best='sonst',top=0;
   for(const word of n.split(/[^a-z0-9]+/))for(const [id,,ks] of [...own('dep').map(c=>[c.id,'',knownDep(c)?.[3]||norm(c.name)]),...CATS])for(const k of ks.split(' ')){
     if(!k)continue;const i=word.lastIndexOf(k);if(i<0)continue;
@@ -448,7 +450,7 @@ const knownDep=c=>KNOWN.find(k=>k[0].test(norm(c.name)));
 function syncCats(){for(const k in NAME)if(!BASEN[k])delete NAME[k];for(const c of own('dep')){NAME[c.id]=esc(c.name);const w=knownDep(c);ICON[c.id]=w?[w[1],w[2]]:['#8f7bb5','M4 5h7l9 9-6 6-9-9zM8 9h.1']}}
 async function newCat(k,name){name=name.trim().slice(0,40);if(!name)return null;const base=k==='dep'?CATS.map(c=>({id:c[0],name:c[1]})):(k==='tag'?Object.keys(TF):BASEG).map(g=>({id:g,name:g})),hit=[...base,...own(k)].find(c=>key(c.name)===key(name)||k==='rec'&&key(gl(c.name))===key(name));if(hit)return hit;
   const c={k,name,t:Date.now()},id=k+'-'+key(name);return await put('cats',id,c)?{...c,id}:null}
-const order=()=>{const o=(S.settings.find(s=>s.id==='config')?.order||[]).filter(x=>NAME[x]);return[...o,...[...CATS.map(c=>c[0]).filter(x=>x!=='sonst'),...own('dep').map(c=>c.id),'sonst'].filter(x=>NAME[x]&&!o.includes(x))]};
+const order=()=>{const o=(S.settings.find(s=>s.id==='config')?.order||[]).filter(x=>NAME[x]);if(o.includes('vorrat')&&!o.includes('konserve'))o.splice(o.indexOf('vorrat')+1,0,'konserve');return[...o,...[...CATS.map(c=>c[0]).filter(x=>x!=='sonst'),...own('dep').map(c=>c.id),'sonst'].filter(x=>NAME[x]&&!o.includes(x))]};
 const lists=()=>[{id:'zuhause',name:S.lists.find(l=>l.id==='zuhause')?.name||'Zuhause'},...S.lists.filter(l=>l.id!=='zuhause').sort((a,b)=>(a.t||0)-(b.t||0))],lname=id=>lists().find(l=>l.id===id)?.name||'Liste';
 /* Bild passend zum Laden, erkannt am Namen der Liste */
 const ARTS=[['bau',/hornbach|bauhaus|\bobi\b|toom|hagebau|baumarkt|garten|werkzeug/],['drog',/\bdm\b|rossmann|mueller|drogerie|apotheke/],['wohn',/ikea|moebel|xxl|poco|jysk|depot|wohn/],['sport',/decathlon|sport|outdoor|lager|pfadfinder|ranger|wander|camping/],['food',/zuhause|lebensmittel|einkauf|rewe|edeka|aldi|lidl|kaufland|netto|penny|norma|markt/]];
@@ -484,6 +486,8 @@ function render(){
   for(const t of['liste','alltag','rezepte','haus'])$('t-'+t).hidden=t!==tab;
   document.querySelectorAll('[data-tab]').forEach(b=>b.dataset.tab===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   if(ready&&!lists().some(l=>l.id===cur))cur='zuhause';
+  /* Konserven standen früher bei den Nudeln. Von Hand Verschobenes merkt sich catmem, das bleibt */
+  for(const x of[...S.items,...S.standard])if(x.cat==='vorrat'&&guess(x.name)==='konserve')x.cat='konserve';
   document.querySelector('header').hidden=tab==='rezepte'||tab==='haus';hausR();$('vw').hidden=tab!=='liste';$('list').textContent=lname(cur);
   const art=artOf();document.querySelectorAll('[data-art]').forEach(g=>g.toggleAttribute('hidden',g.dataset.art!==art));
   if(!ready)return;
