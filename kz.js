@@ -387,7 +387,10 @@ window.KZ = (() => {
     geteilt: async () => {
       const l = link()?.r; if (!l) return null; await da; if (!navigator.onLine) throw { code: 'offline' };
       const [h, c] = l.split('.'); let s; try { s = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', c)) } catch (e) { if (!NEIN(e)) throw { code: 'offline' } } linkWeg();
-      if (!s?.exists()) throw { code: 'weg' }; const d = s.data(); return { r: JSON.parse(d.r), von: d.von || '', bild: d.b ? new Blob([d.b.toUint8Array()], { type: d.art }) : null };
+      if (!s?.exists()) throw { code: 'weg' }; const lies = d => ({ r: JSON.parse(d.r), von: d.von || '', bild: d.b ? new Blob([d.b.toUint8Array()], { type: d.art }) : null }), x = lies(s.data()), m = x.r.mehrere;
+      if (!Array.isArray(m)) return x;
+      const al = await Promise.all(m.slice(0, 30).filter(i => /^[\w-]{20,40}$/.test(i)).map(async i => { try { const y = await fs.getDocFromServer(d0('haushalte', h, 'geteilt', i)); return y.exists() ? lies(y.data()) : null } catch { return null } })), liste = al.filter(Boolean);
+      if (!liste.length) throw { code: 'weg' }; return { liste, von: x.von, fehlt: al.length - liste.length };
     }
   };
 
